@@ -474,6 +474,7 @@ function settingsView() {
     <span class="eyebrow" style="margin-top:12px">This device</span>
     <p class="muted" style="margin:0;font-size:13px;word-break:break-all">Signed in as <strong style="color:var(--text)">${esc(userName(me()))}</strong> · ${esc(cfg.api)}</p>
     <p style="margin:0;font-size:13px;color:var(--accent)">TEST VERSION — keyboard gap fix</p>
+    <p style="margin:0;font-size:12px;color:var(--dim);font-family:ui-monospace,monospace;line-height:1.5">${screenInfo()}</p>
     <button class="ghost" data-act="logout">Sign out of this device</button></div>`;
 }
 
@@ -650,6 +651,16 @@ async function checkForUpdate() {
   } catch (e) {}
 }
 // (test copy: no auto-update)
+
+// ---------------- test-only: screen measurements, to find the bottom gap ----------------
+function screenInfo() {
+  const p = document.createElement("div");
+  p.style.cssText = "position:fixed;top:0;left:0;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);visibility:hidden";
+  document.body.appendChild(p); const cs = getComputedStyle(p); const top = cs.paddingTop, bot = cs.paddingBottom; p.remove();
+  const b = document.body.getBoundingClientRect(), n = document.querySelector("nav").getBoundingClientRect();
+  const vv = window.visualViewport ? Math.round(window.visualViewport.height) : "-";
+  return `screen ${screen.width}×${screen.height} · inner ${innerWidth}×${innerHeight} · vv ${vv}<br>safe top ${top} · bottom ${bot}<br>body ${Math.round(b.top)}→${Math.round(b.bottom)} · nav ${Math.round(n.top)}→${Math.round(n.bottom)} · standalone ${!!navigator.standalone}`;
+}
 
 // ---------------- after typing ----------------
 // iPhone scrolls the whole screen up to make room for the keyboard; put it back when typing ends.
