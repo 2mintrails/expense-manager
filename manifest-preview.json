@@ -1,0 +1,15 @@
+{
+  "name": "Expenses TEST",
+  "short_name": "Exp TEST",
+  "start_url": "./preview.html",
+  "display": "standalone",
+  "background_color": "#111317",
+  "theme_color": "#111317",
+  "icons": [
+    {
+      "src": "icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
