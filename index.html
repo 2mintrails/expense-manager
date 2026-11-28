@@ -24,8 +24,10 @@
   body { display:flex; flex-direction:column; height:100vh; height:100dvh; padding-top:env(safe-area-inset-top); box-sizing:border-box; }
   /* "Try new bottom bar" (Settings, per phone): pin the app to the screen edges and keep only
      iPhone's own home-line space under the tab bar. */
-  body.newbar { position:fixed; top:0; left:0; right:0; bottom:0; height:auto; }
-  body.newbar nav { padding-top:6px; padding-bottom:env(safe-area-inset-bottom); }
+  /* On this iPhone the app is told the screen is 873pt tall while it's really 932 (100vh);
+     the missing 59pt is the band under the tab bar. Size to the full screen instead. */
+  html.newbar, html.newbar body { height:100vh; height:100lvh; }
+  body.newbar nav { padding-top:6px; padding-bottom:max(env(safe-area-inset-bottom), 22px); }
   body.newbar .key { height:38px; }
   #app { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
   button, input { font-family:inherit; font-size:inherit; color:inherit; }
@@ -105,7 +107,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "2.7";
+const APP_VERSION = "2.8";
 // ---- the house: two people, each signed in with their own PIN ----
 let users = LS.get("em.users", [{ id: "shivam", name: "Shivam" }, { id: "wife", name: "Wife" }]);
 const me = () => (cfg && cfg.user) || "shivam";
@@ -674,7 +676,7 @@ function screenInfo() {
   return `screen ${screen.height} · inner ${innerHeight} · client ${document.documentElement.clientHeight} · vv ${vv}<br>vh ${vh} · dvh ${dvh} · lvh ${lvh} · fixed ${full}<br>safe ${safe.pt}/${safe.pb} · body ${Math.round(b.top)}–${Math.round(b.bottom)} · nav ${Math.round(n.top)}–${Math.round(n.bottom)}`;
 }
 let newBar = LS.get("em.newbar", false);
-function applyBar() { document.body.classList.toggle("newbar", !!newBar); }
+function applyBar() { document.body.classList.toggle("newbar", !!newBar); document.documentElement.classList.toggle("newbar", !!newBar); }
 // iPhone scrolls the whole screen up for the keyboard; with the new bar on, put it back when typing ends.
 document.addEventListener("focusout", (e) => { if (newBar && e.target.matches && e.target.matches("input, textarea")) setTimeout(() => window.scrollTo(0, 0), 100); });
 applyBar();
