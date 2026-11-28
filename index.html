@@ -22,6 +22,11 @@
      tab bar sits under it. This avoids iPhone's bug where a fixed bar drifts mid-screen. */
   html, body { height:100%; overflow:hidden; }
   body { display:flex; flex-direction:column; height:100vh; height:100dvh; padding-top:env(safe-area-inset-top); box-sizing:border-box; }
+  /* "Try new bottom bar" (Settings, per phone): pin the app to the screen edges and keep only
+     iPhone's own home-line space under the tab bar. */
+  body.newbar { position:fixed; top:0; left:0; right:0; bottom:0; height:auto; }
+  body.newbar nav { padding-top:6px; padding-bottom:env(safe-area-inset-bottom); }
+  body.newbar .key { height:38px; }
   #app { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
   button, input { font-family:inherit; font-size:inherit; color:inherit; }
   button { cursor:pointer; }
@@ -100,7 +105,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "2.5";
+const APP_VERSION = "2.6";
 // ---- the house: two people, each signed in with their own PIN ----
 let users = LS.get("em.users", [{ id: "shivam", name: "Shivam" }, { id: "wife", name: "Wife" }]);
 const me = () => (cfg && cfg.user) || "shivam";
@@ -469,6 +474,12 @@ function settingsView() {
         <span class="muted" style="font-size:13px">${esc(startDay(me()) === 1 ? "1st to end of month" : (() => { const c = cycleOf(me(), 0); return "This month: " + fmtDay(c.start) + " – " + fmtDay(new Date(c.end.getTime() - 864e5)); })())}</span></span>
       <span style="color:var(--accent);font-size:14px;font-weight:600">Change</span></button>`}
     <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Handy if you plan around salary day. Budgets, money left, Summary and comparisons follow your cycle; Home adds up each person's own month.</p>
+    <span class="eyebrow" style="margin-top:12px">Try new bottom bar</span>
+    <button class="ghost" data-act="toggleBar" aria-pressed="${newBar}" style="display:flex;align-items:center;justify-content:space-between;height:auto;min-height:52px;padding:10px 14px;text-align:left">
+      <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Less space under the tab bar</span>
+        <span class="muted" style="font-size:13px">Only on this phone. Turn off any time.</span></span>
+      <span style="min-width:52px;height:30px;border-radius:15px;background:${newBar ? "var(--ok)" : "var(--line)"};position:relative;flex-shrink:0" aria-hidden="true"><span style="position:absolute;top:3px;${newBar ? "right" : "left"}:3px;width:24px;height:24px;border-radius:12px;background:#ECEEF1"></span></span>
+    </button>
     <span class="eyebrow" style="margin-top:12px">Backup</span>
     <button class="ghost" data-act="export">Download all entries (CSV)</button>
     <span class="eyebrow" style="margin-top:12px">This device</span>
@@ -589,6 +600,7 @@ async function onAction(btn) {
   if (act === "addCatRow") { setList(readCatRows(listId).concat([{ name: "", budget: 0 }])); render(); const last = document.querySelectorAll("#" + listId + ' [data-k="name"]'); last[last.length - 1].focus(); return; }
   if (act === "rmCat") { const rows = readCatRows(listId); rows.splice(Number(btn.dataset.i), 1); setList(rows); return render(); }
   if (act === "saveCats") return saveCatsList(readCatRows(listId), "Saved", listKind);
+  if (act === "toggleBar") { newBar = !newBar; LS.set("em.newbar", newBar); applyBar(); toast(newBar ? "New bottom bar on" : "Back to the old bottom bar"); return render(); }
   if (act === "openStart") { state.pickStart = true; return render(); }
   if (act === "saveStart") {
     const d = Number(btn.dataset.day);
@@ -649,6 +661,13 @@ async function checkForUpdate() {
   } catch (e) {}
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForUpdate(); });
+
+// ---------------- new bottom bar (trial switch) ----------------
+let newBar = LS.get("em.newbar", false);
+function applyBar() { document.body.classList.toggle("newbar", !!newBar); }
+// iPhone scrolls the whole screen up for the keyboard; with the new bar on, put it back when typing ends.
+document.addEventListener("focusout", (e) => { if (newBar && e.target.matches && e.target.matches("input, textarea")) setTimeout(() => window.scrollTo(0, 0), 100); });
+applyBar();
 
 // ---------------- no pinch-zoom ----------------
 // iPhone Safari ignores the viewport setting, so block the zoom gestures directly.
