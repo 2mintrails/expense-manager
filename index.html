@@ -14,7 +14,17 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&display=swap">
 <style>
   :root { --bg:#111317; --card:#1A1D23; --line:#2C3038; --soft:#22262D; --text:#ECEEF1; --muted:#9AA3AE; --dim:#B7BEC7;
-          --accent:#F2B354; --ok:#5EC4B6; --over:#FF8A65; }
+          --accent:#F2B354; --ok:#5EC4B6; --over:#FF8A65;
+          --accent-text:#F2B354; --on-accent:#111317; --on-text:#111317; --inc-accent:#5EC4B6;
+          --chip-on:#2A2418; --chip-on-inc:#16302C; --nav-bg:rgba(17,19,23,.96); --cc:#8FA3C7; }
+  /* Light theme: warm off-white, not pure white; deeper accents so they read on light. */
+  html[data-theme="light"] { --bg:#F3F0E9; --card:#FBF9F5; --line:#DDD7CB; --soft:#E8E3D9; --text:#24272C; --muted:#666C73; --dim:#4E545C;
+          --accent:#D9962B; --ok:#2F8574; --over:#C4552F;
+          --accent-text:#9A5F0C; --on-accent:#1E1A12; --on-text:#F3F0E9; --inc-accent:#4FA894;
+          --chip-on:#F6E7C9; --chip-on-inc:#D9EEE8; --nav-bg:rgba(243,240,233,.97); --cc:#4F6A9E; }
+  html[data-theme="light"] .card, html[data-theme="light"] .field, html[data-theme="light"] .key { box-shadow:0 0 0 1px var(--soft) inset; }
+  /* iPhone draws the clock/battery in white over home-screen apps; keep a dark strip behind them in light mode so they stay readable. */
+  html[data-theme="light"] body { background:linear-gradient(to bottom, #2A2D33 0, #2A2D33 env(safe-area-inset-top), var(--bg) env(safe-area-inset-top)); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body, button { touch-action:manipulation; -webkit-text-size-adjust:100%; }  /* no double-tap zoom, fast taps */
   html, body { margin:0; background:var(--bg); color:var(--text); font-family:Inter, system-ui, sans-serif; }
@@ -40,17 +50,17 @@
   .muted { color:var(--muted); } .dim { color:var(--dim); }
   .bar { height:8px; border-radius:4px; background:var(--line); overflow:hidden; }
   .bar > div { height:100%; border-radius:4px; }
-  .primary { height:56px; border-radius:28px; border:none; background:var(--accent); color:#111317; font-size:17px; font-weight:600; width:100%; }
+  .primary { height:56px; border-radius:28px; border:none; background:var(--accent); color:var(--on-accent); font-size:17px; font-weight:600; width:100%; }
   .ghost { height:44px; padding:0 16px; border-radius:12px; border:1px solid var(--line); background:transparent; font-size:14px; }
   .field { height:44px; border-radius:12px; border:1px solid var(--line); background:var(--card); padding:0 14px; font-size:16px; width:100%; min-width:0; }
   label.f { display:flex; flex-direction:column; gap:6px; font-size:12px; color:var(--muted); }
   .chips { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:8px; }
   .chip { min-height:42px; border-radius:14px; border:1px solid var(--line); background:var(--card); font-size:13px; font-weight:500; line-height:1.15; padding:4px; }
-  .chip.on { border-color:var(--accent); background:#2A2418; }
-  .inc { --accent:#5EC4B6; } .inc .chip.on { background:#16302C; }
+  .chip.on { border-color:var(--accent); background:var(--chip-on); }
+  .inc { --accent:var(--inc-accent); --accent-text:var(--ok); } .inc .chip.on { background:var(--chip-on-inc); }
   .seg { display:flex; background:var(--card); border-radius:22px; padding:4px; gap:4px; }
   .seg button { height:36px; padding:0 16px; border-radius:18px; border:none; background:transparent; color:var(--dim); font-size:14px; font-weight:600; }
-  .seg button.on { background:var(--accent); color:#111317; }
+  .seg button.on { background:var(--accent); color:var(--on-accent); }
   .chip.new { border-style:dashed; background:transparent; color:var(--dim); }
   .modes { display:flex; gap:8px; }
   .mode { white-space:nowrap; padding:0 6px; height:36px; border-radius:20px; border:1px solid var(--line); background:transparent; font-size:13px; font-weight:500; }
@@ -61,13 +71,13 @@
   .entry { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--soft); width:100%; background:none; border-left:none; border-right:none; border-top:none; text-align:left; }
   .entry small { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
   .del { height:36px; padding:0 14px; border-radius:10px; border:1px solid var(--over); background:transparent; color:var(--over); font-size:13px; }
-  nav { flex-shrink:0; background:rgba(17,19,23,.96); border-top:1px solid var(--soft);
+  nav { flex-shrink:0; background:var(--nav-bg); border-top:1px solid var(--soft);
         padding:8px 12px calc(8px + env(safe-area-inset-bottom)); display:flex; justify-content:space-around; }
   nav button { flex:1; height:52px; border:none; background:none; color:var(--muted); font-size:12px; font-weight:500;
                display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; }
   nav button.on { color:var(--text); }
   nav button svg { width:22px; height:22px; }
-  .toast { position:fixed; left:50%; bottom:calc(92px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--text); color:#111317;
+  .toast { position:fixed; left:50%; bottom:calc(92px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--text); color:var(--on-text);
            padding:10px 16px; border-radius:20px; font-size:14px; font-weight:500; opacity:0; transition:opacity .2s; pointer-events:none; white-space:nowrap; }
   .toast.show { opacity:1; }
   .hbars { display:flex; flex-direction:column; gap:10px; }
@@ -75,13 +85,13 @@
   .hidden { display:none !important; }
   .who { display:flex; background:var(--card); border-radius:22px; padding:4px; gap:4px; }
   .who button { flex:1; height:36px; border-radius:18px; border:none; background:transparent; color:var(--dim); font-size:14px; font-weight:600; }
-  .who button.on { background:var(--text); color:#111317; }
+  .who button.on { background:var(--text); color:var(--on-text); }
   .badge { width:26px; height:26px; border-radius:13px; color:#111317; font-size:12px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
   .pick { height:96px; border-radius:18px; border:1px solid var(--line); background:var(--card); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; }
   .pick.on { border:2px solid var(--accent); }
   .daygrid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:6px; }
   .day { height:40px; border-radius:10px; border:1px solid var(--line); background:var(--card); font-size:15px; font-weight:500; }
-  .day.on { background:var(--accent); border-color:var(--accent); color:#111317; font-weight:700; }
+  .day.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:700; }
   .catrow { display:grid; grid-template-columns:1fr 110px 44px; gap:8px; align-items:center; }
   .iconbtn { width:44px; height:44px; border-radius:12px; border:1px solid var(--line); background:transparent; display:flex; align-items:center; justify-content:center; }
 </style>
@@ -107,12 +117,12 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "2.8";
+const APP_VERSION = "2.9";
 // ---- the house: two people, each signed in with their own PIN ----
 let users = LS.get("em.users", [{ id: "shivam", name: "Shivam" }, { id: "wife", name: "Wife" }]);
 const me = () => (cfg && cfg.user) || "shivam";
 const userName = (id) => (users.find((u) => u.id === id) || { name: id }).name;
-const USER_COLORS = ["#C9A96E", "#B7949E"];
+const USER_COLORS = new Proxy([], { get: (t, k) => (isLight() ? ["#B8893A", "#A86F7E"] : ["#C9A96E", "#B7949E"])[k] });
 const userColor = (id) => USER_COLORS[Math.max(0, users.findIndex((u) => u.id === id)) % USER_COLORS.length];
 const ownerOf = (e) => e.owner || "shivam";
 // whose numbers are on screen: "home" (both added up) or one person
@@ -130,7 +140,10 @@ const spends = (l) => l.filter((e) => !isInc(e));
 const incomes = (l) => l.filter(isInc);
 const catsFor = (k) => (k === "income" ? incCats : cats);
 // Each category keeps the same soft colour: by its place in Settings, or a stable pick for old names.
-const PALETTE = ["#C9A96E", "#7FB3A8", "#8FA3C7", "#B7949E", "#A3B38A", "#C49A7A", "#9C93C4", "#8DB0C2"];
+const PALETTE_DARK = ["#C9A96E", "#7FB3A8", "#8FA3C7", "#B7949E", "#A3B38A", "#C49A7A", "#9C93C4", "#8DB0C2"];
+const PALETTE_LIGHT = ["#B8893A", "#4E9384", "#5E78A8", "#A86F7E", "#7A8F55", "#A8724E", "#7A6FB0", "#5A8CA6"];
+const isLight = () => document.documentElement.dataset.theme === "light";
+const PALETTE = new Proxy([], { get: (t, k) => (isLight() ? PALETTE_LIGHT : PALETTE_DARK)[k] });
 function catColor(name) {
   const i = cats.findIndex((c) => c.name === name);
   if (i >= 0) return PALETTE[i % PALETTE.length];
@@ -234,6 +247,7 @@ async function loadMe() {
   const r = await api("/api/me");
   users = r.users; LS.set("em.users", users);
   if (cfg.user !== r.user) { cfg.user = r.user; LS.set("em.cfg", cfg); }
+  setThemeFromServer();
   if (!state.whoTouched) state.who = r.user;
 }
 async function loadCats() {
@@ -331,7 +345,7 @@ function monthView() {
       <div style="display:grid;grid-template-columns:repeat(${onCC ? 3 : 2},minmax(0,1fr));gap:10px">
         <div><span class="muted" style="font-size:12px;display:block">Income</span><span style="font-size:16px;font-weight:600">${inr(income)}</span></div>
         <div><span class="muted" style="font-size:12px;display:block">${onCC ? "Paid from account" : "Spent"}</span><span style="font-size:16px;font-weight:600">${inr(fromAccount)}</span></div>
-        ${onCC ? `<div><span class="muted" style="font-size:12px;display:block">On credit card</span><span style="font-size:16px;font-weight:600;color:#8FA3C7">${inr(onCC)}</span></div>` : ""}</div>
+        ${onCC ? `<div><span class="muted" style="font-size:12px;display:block">On credit card</span><span style="font-size:16px;font-weight:600;color:var(--cc)">${inr(onCC)}</span></div>` : ""}</div>
       ${onCC ? `<span class="muted" style="font-size:12px;line-height:1.4">Credit card spends count in the budget, but aren't taken from income.</span>` : ""}
       ${people ? `<div style="height:1px;background:var(--line)"></div><div style="display:flex;flex-direction:column;gap:6px">${people}</div>` : ""}
     </div>` : home && state.expenses.length ? `<div class="card" style="gap:6px">${people}</div>` : ""}
@@ -373,14 +387,14 @@ function addView(a = state.add, editing = false) {
       <input id="aDate" type="date" value="${esc(a.date)}" max="${todayStr()}" aria-label="Date" style="background:none;border:none;color:var(--muted);font-size:16px;text-align:right;max-width:150px"></div>
     <div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0">
       <span id="aAmt" class="big" style="font-size:48px">${inr(Number(a.amt))}</span>
-      <span style="font-size:14px;color:var(--accent);font-weight:500">${esc(a.cat || "Pick a category")} · ${inc ? "income" : esc(a.mode)}</span></div>
+      <span style="font-size:14px;color:var(--accent-text);font-weight:600">${esc(a.cat || "Pick a category")} · ${inc ? "income" : esc(a.mode)}</span></div>
     <div class="chips">
       ${list.map((c) => `<button class="chip ${c.name === a.cat ? "on" : ""}" data-act="cat" data-name="${esc(c.name)}">${esc(c.name)}</button>`).join("")}
       <button class="chip new" data-act="newCat" aria-label="Add a new category">+ New</button></div>
     ${inc ? "" : `<div class="modes" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${MODES.map((m) => `<button class="mode ${m === a.mode ? "on" : ""}" data-act="mode" data-mode="${m}">${m}</button>`).join("")}</div>`}
     ${a.adding ? `<div style="display:flex;flex-direction:column;gap:6px"><label for="aNew" style="font-size:12px;color:var(--muted)">New category name</label>
       <div style="display:flex;gap:8px"><input id="aNew" class="field" maxlength="40" placeholder="${inc ? "e.g. Bonus, Rent received" : "e.g. Kids, Pets, Gifts"}" value="${esc(a.draft)}" style="border-color:var(--accent)">
-      <button class="ghost" data-act="cancelCat">Cancel</button><button class="ghost" data-act="saveCat" style="background:var(--accent);color:#111317;border:none;font-weight:600">Add</button></div></div>`
+      <button class="ghost" data-act="cancelCat">Cancel</button><button class="ghost" data-act="saveCat" style="background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Add</button></div></div>`
     : `<label class="f">Note (optional)<input id="aNote" class="field" maxlength="120" placeholder="${inc ? "e.g. November salary" : "e.g. lunch with team"}" value="${esc(a.note)}"></label>`}
     <div class="keys">${["1","2","3","4","5","6","7","8","9","00","0","del"].map((k) =>
       `<button class="key" data-act="key" data-k="${k}" aria-label="${k === "del" ? "Delete digit" : k}">${k === "del" ? "⌫" : k}</button>`).join("")}</div>
@@ -456,7 +470,7 @@ function settingsView() {
         <button class="iconbtn" data-act="rmCat" data-i="${i}" aria-label="Remove ${esc(c.name)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join("")}
     </div>
     <div style="display:flex;gap:8px"><button class="ghost" data-act="addCatRow" style="flex:1">+ Add category</button>
-      <button class="ghost" data-act="saveCats" style="flex:1;background:var(--accent);color:#111317;border:none;font-weight:600">Save changes</button></div>
+      <button class="ghost" data-act="saveCats" style="flex:1;background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Save changes</button></div>
     <span class="eyebrow" style="margin-top:12px">Income categories</span>
     <div id="incList" style="display:flex;flex-direction:column;gap:8px">
       ${incCats.map((c, i) => `<div class="catrow" style="grid-template-columns:1fr 44px">
@@ -464,18 +478,22 @@ function settingsView() {
         <button class="iconbtn" data-act="rmCat" data-list="incList" data-i="${i}" aria-label="Remove ${esc(c.name)}"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>`).join("")}
     </div>
     <div style="display:flex;gap:8px"><button class="ghost" data-act="addCatRow" data-list="incList" style="flex:1">+ Add category</button>
-      <button class="ghost" data-act="saveCats" data-list="incList" style="flex:1;background:var(--ok);color:#111317;border:none;font-weight:600">Save changes</button></div>
+      <button class="ghost" data-act="saveCats" data-list="incList" style="flex:1;background:var(--ok);color:var(--on-text);border:none;font-weight:600">Save changes</button></div>
     <span class="eyebrow" style="margin-top:12px">Your name</span>
     <div style="display:flex;gap:8px"><input id="myName" class="field" maxlength="24" value="${esc(userName(me()))}" aria-label="Your name">
-      <button class="ghost" data-act="saveName" style="background:var(--accent);color:#111317;border:none;font-weight:600">Save</button></div>
+      <button class="ghost" data-act="saveName" style="background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Save</button></div>
     <span class="eyebrow" style="margin-top:12px">Your month starts on</span>
     ${state.pickStart ? `<div class="daygrid" role="group" aria-label="Day your month starts">
       ${Array.from({ length: 28 }, (_, i) => i + 1).map((d) => `<button class="day ${d === startDay(me()) ? "on" : ""}" data-act="saveStart" data-day="${d}" aria-pressed="${d === startDay(me())}" aria-label="Day ${d}">${d}</button>`).join("")}
     </div>` : `<button class="ghost" data-act="openStart" style="display:flex;align-items:center;justify-content:space-between;height:auto;min-height:52px;padding:10px 14px;text-align:left">
       <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:16px;font-weight:600">${ordinal(startDay(me()))} of every month</span>
         <span class="muted" style="font-size:13px">${esc(startDay(me()) === 1 ? "1st to end of month" : (() => { const c = cycleOf(me(), 0); return "This month: " + fmtDay(c.start) + " – " + fmtDay(new Date(c.end.getTime() - 864e5)); })())}</span></span>
-      <span style="color:var(--accent);font-size:14px;font-weight:600">Change</span></button>`}
+      <span style="color:var(--accent-text);font-size:14px;font-weight:600">Change</span></button>`}
     <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Handy if you plan around salary day. Budgets, money left, Summary and comparisons follow your cycle; Home adds up each person's own month.</p>
+    <span class="eyebrow" style="margin-top:12px">Theme</span>
+    <div class="who" role="group" aria-label="Theme">${[["dark", "Dark"], ["light", "Light"], ["auto", "Match phone"]].map(([v, l]) =>
+      `<button data-act="theme" data-v="${v}" class="${themePref === v ? "on" : ""}" aria-pressed="${themePref === v}">${l}</button>`).join("")}</div>
+    <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Saved to your profile, so it follows you to any phone you sign in on.</p>
     <span class="eyebrow" style="margin-top:12px">Try new bottom bar</span>
     <button class="ghost" data-act="toggleBar" aria-pressed="${newBar}" style="display:flex;align-items:center;justify-content:space-between;height:auto;min-height:52px;padding:10px 14px;text-align:left">
       <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Less space under the tab bar</span>
@@ -603,6 +621,12 @@ async function onAction(btn) {
   if (act === "addCatRow") { setList(readCatRows(listId).concat([{ name: "", budget: 0 }])); render(); const last = document.querySelectorAll("#" + listId + ' [data-k="name"]'); last[last.length - 1].focus(); return; }
   if (act === "rmCat") { const rows = readCatRows(listId); rows.splice(Number(btn.dataset.i), 1); setList(rows); return render(); }
   if (act === "saveCats") return saveCatsList(readCatRows(listId), "Saved", listKind);
+  if (act === "theme") {
+    themePref = btn.dataset.v; LS.set("em.theme", themePref); applyTheme(); render();
+    try { const r = await api("/api/me", { method: "PUT", body: JSON.stringify({ theme: themePref }) }); users = r.users; LS.set("em.users", users); }
+    catch (e) { toast("Saved on this phone — will sync when online"); }
+    return;
+  }
   if (act === "toggleBar") { newBar = !newBar; LS.set("em.newbar", newBar); applyBar(); toast(newBar ? "New bottom bar on" : "Back to the old bottom bar"); return render(); }
   if (act === "openStart") { state.pickStart = true; return render(); }
   if (act === "saveStart") {
@@ -664,6 +688,22 @@ async function checkForUpdate() {
   } catch (e) {}
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) checkForUpdate(); });
+
+// ---------------- theme (per profile: dark | light | auto = match phone) ----------------
+let themePref = LS.get("em.theme", "dark");
+const phoneDark = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+function applyTheme() {
+  const t = themePref === "auto" ? (phoneDark && !phoneDark.matches ? "light" : "dark") : themePref;
+  document.documentElement.dataset.theme = t;
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = t === "light" ? "#F3F0E9" : "#111317";
+}
+if (phoneDark && phoneDark.addEventListener) phoneDark.addEventListener("change", () => { if (themePref === "auto") { applyTheme(); render(); } });
+function setThemeFromServer() {
+  const u = users.find((x) => x.id === me());
+  if (u && u.theme && u.theme !== themePref) { themePref = u.theme; LS.set("em.theme", themePref); applyTheme(); return true; }
+  return false;
+}
+applyTheme();
 
 // ---------------- new bottom bar (trial switch) ----------------
 // Screen measurements shown under the switch, to pin down the bottom gap on iPhone.

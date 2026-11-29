@@ -119,6 +119,13 @@ export class Store extends DurableObject {
   starts() {
     return Object.fromEntries(USERS.map((u) => [u.id, Number(this.meta("start:" + u.id, 1))]));
   }
+  themes() {
+    return Object.fromEntries(USERS.map((u) => [u.id, this.meta("theme:" + u.id, "dark")]));
+  }
+  setTheme(id, t) {
+    this.setMeta("theme:" + id, t);
+    return this.themes();
+  }
   setStart(id, day) {
     this.setMeta("start:" + id, day);
     return this.starts();
@@ -229,8 +236,8 @@ export default {
     try {
       if (path === "/api/ping" && request.method === "GET") return json({ ok: true }, 200, headers);
       const meReply = async () => {
-        const [names, starts] = await Promise.all([store.names(), store.starts()]);
-        return { user: user.id, name: names[user.id], users: USERS.map((u) => ({ id: u.id, name: names[u.id], start: starts[u.id], ready: !!env[u.pinVar] })) };
+        const [names, starts, themes] = await Promise.all([store.names(), store.starts(), store.themes()]);
+        return { user: user.id, name: names[user.id], users: USERS.map((u) => ({ id: u.id, name: names[u.id], start: starts[u.id], theme: themes[u.id], ready: !!env[u.pinVar] })) };
       };
       if (path === "/api/me" && request.method === "GET") return json(await meReply(), 200, headers);
       if (path === "/api/me" && request.method === "PUT") {
@@ -244,6 +251,10 @@ export default {
           const day = Math.round(Number(body.start));
           if (!(day >= 1 && day <= 28)) return json({ error: "bad start day" }, 400, headers);
           await store.setStart(user.id, day);
+        }
+        if (body.theme !== undefined) {
+          if (!["dark", "light", "auto"].includes(body.theme)) return json({ error: "bad theme" }, 400, headers);
+          await store.setTheme(user.id, body.theme);
         }
         return json(await meReply(), 200, headers);
       }
