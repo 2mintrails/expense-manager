@@ -15,3 +15,7 @@ class_name = "Store"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Store"]
+
+# Once a day at 12:30 AM India time: add repeating entries that are due.
+[triggers]
+crons = ["0 19 * * *"]

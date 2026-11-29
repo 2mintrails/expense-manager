@@ -89,6 +89,17 @@
   .badge { width:26px; height:26px; border-radius:13px; color:#111317; font-size:12px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0; }
   .pick { height:96px; border-radius:18px; border:1px solid var(--line); background:var(--card); display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; }
   .pick.on { border:2px solid var(--accent); }
+  .overlay { position:fixed; inset:0; background:rgba(0,0,0,.45); display:flex; flex-direction:column; justify-content:flex-end; z-index:20; }
+  .panel { background:var(--bg); border-radius:24px 24px 0 0; padding:12px 20px calc(24px + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:12px; max-height:90%; overflow-y:auto; }
+  .grab { align-self:center; width:40px; height:5px; border-radius:3px; background:var(--line); }
+  .opt { text-align:left; border:1px solid var(--soft); background:var(--card); border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:3px; width:100%; }
+  .opt.on { border-color:var(--accent); background:var(--chip-on); }
+  .opt.danger .t { color:var(--over); }
+  .opt .t { font-size:15px; font-weight:600; } .opt .s { font-size:13px; color:var(--muted); line-height:1.4; }
+  .tick { width:24px; height:24px; border-radius:7px; border:2px solid var(--line); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+  .tick.on { background:var(--accent); border-color:var(--accent); }
+  .repeatrow { display:flex; align-items:center; gap:12px; border:1px solid var(--soft); background:var(--card); border-radius:14px; padding:10px 14px; width:100%; text-align:left; }
+  .repeatrow.on { border-color:var(--accent); }
   .daygrid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:6px; }
   .day { height:40px; border-radius:10px; border:1px solid var(--line); background:var(--card); font-size:15px; font-weight:500; }
   .day.on { background:var(--accent); border-color:var(--accent); color:var(--on-accent); font-weight:700; }
@@ -98,6 +109,7 @@
 </head>
 <body>
 <div id="app"></div>
+<div id="sheet"></div>
 <nav id="nav" class="hidden">
   <button data-tab="month" aria-label="This month"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Month</button>
   <button data-tab="add" aria-label="Add expense"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Add</button>
@@ -117,7 +129,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "2.9";
+const APP_VERSION = "3.0";
 // ---- the house: two people, each signed in with their own PIN ----
 let users = LS.get("em.users", [{ id: "shivam", name: "Shivam" }, { id: "wife", name: "Wife" }]);
 const me = () => (cfg && cfg.user) || "shivam";
@@ -136,6 +148,18 @@ const badge = (id) => `<span class="badge" style="background:${userColor(id)}" a
 const MODES = ["UPI", "Credit card", "Debit card", "Cash", "Auto-debit"];
 const isCC = (e) => !isInc(e) && e.mode === "Credit card";
 const isInc = (e) => e.kind === "income";
+// ---- repeating entries ----
+let seriesList = LS.get("em.series", []);
+const seriesOf = (e) => (e && e.series_id ? seriesList.find((x) => x.id === e.series_id) : null);
+const thisYM = () => { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0"); };
+const isLocked = (e) => !!(e.series_id && e.month_key && e.month_key < thisYM());   // past month of a repeating entry
+const REPEAT_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" role="img" aria-label="Repeats monthly"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg>`;
+const LOCK_ICON = (label) => `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" role="img" aria-label="${label}"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`;
+const fmtLong = (ms) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+function repeatSummary(a) {
+  const day = Number((a.date || todayStr()).split("-")[2]);
+  return "On the " + ordinal(day) + " · " + (a.until ? "until " + fmtLong(a.until) : "until you stop it");
+}
 const spends = (l) => l.filter((e) => !isInc(e));
 const incomes = (l) => l.filter(isInc);
 const catsFor = (k) => (k === "income" ? incCats : cats);
@@ -159,6 +183,7 @@ const state = {
   expenses: [], prev: [],                    // this month, previous month
   add: { kind: "expense", amt: "0", cat: null, mode: "UPI", note: "", date: "", adding: false, draft: "" },
   edit: null,                               // the entry being edited, if any
+  sheet: null,                               // pop-up: { type: "repeat" | "delete", … }
   who: (cfg && cfg.user) || "home",          // opens on the signed-in person; Home | a person
   whoTouched: false,
   pick: "shivam",                            // profile chosen on the sign-in screen
@@ -250,6 +275,7 @@ async function loadMe() {
   setThemeFromServer();
   if (!state.whoTouched) state.who = r.user;
 }
+async function loadSeries() { seriesList = await api("/api/series"); LS.set("em.series", seriesList); }
 async function loadCats() {
   [cats, incCats] = await Promise.all([api("/api/categories?kind=expense"), api("/api/categories?kind=income")]);
   LS.set("em.cats", cats); LS.set("em.incCats", incCats);
@@ -268,7 +294,7 @@ async function flushQueue() {
 }
 
 async function refresh(quiet) {
-  try { await loadMe(); await flushQueue(); await Promise.all([loadCats(), loadMonth()]); render(); }
+  try { await loadMe(); await flushQueue(); await Promise.all([loadCats(), loadMonth(), loadSeries()]); render(); }
   catch (err) {
     if (err.code === 401) { cfg = null; LS.set("em.cfg", null); render(); toast("PIN changed — please enter it again"); return; }
     if (!quiet) toast(err.code === 429 ? err.message : "Offline — showing saved data");
@@ -282,6 +308,7 @@ function render() {
   document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === state.tab));
   const app = $("#app");
   if (!cfg) { app.innerHTML = setupView(); return; }
+  $("#sheet").innerHTML = state.sheet ? sheetView() : "";
   if (state.edit) { app.innerHTML = addView(state.edit, true); return; }
   app.innerHTML = { month: monthView, add: addView, summary: summaryView, settings: settingsView }[state.tab]();
 }
@@ -369,10 +396,10 @@ function monthView() {
           <div class="bar" style="height:6px" aria-hidden="true"><div style="width:${w}%;background:${color}"></div></div></div>`;
       }).join("")}</div>` : ""}
     <div><span class="eyebrow">${home ? "Entries · both" : "Entries"}</span>
-      ${L.length ? L.map((e) => { const mine = ownerOf(e) === me(), tag = mine ? "button" : "div";
-        return `<${tag} class="entry" ${mine ? `data-act="openEntry" data-id="${esc(e.id)}"` : ""}>
-          <span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span>${esc(e.note || e.category)}<small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${isInc(e) ? "Income · " + esc(e.category) : esc(e.category) + " · " + esc(e.mode)} · ${esc(timeLabel(e.ts))}${queue.some((q) => q.id === e.id) ? " · waiting to sync" : ""}</small></span></span>
-          <span style="display:flex;align-items:center;gap:6px;font-weight:600${isInc(e) ? ";color:var(--ok)" : ""}">${mine ? "" : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" role="img" aria-label="View only"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>`}${isInc(e) ? "+" : ""}${inr(e.amount)}</span></${tag}>`; }).join("")
+      ${L.length ? L.map((e) => { const mine = ownerOf(e) === me(), locked = isLocked(e), tag = mine && !locked ? "button" : "div", sr = seriesOf(e);
+        return `<${tag} class="entry" ${tag === "button" ? `data-act="openEntry" data-id="${esc(e.id)}"` : ""}>
+          <span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span><span style="display:inline-flex;align-items:center;gap:6px">${esc(e.note || e.category)}${e.series_id && !locked ? `<span style="color:var(--accent-text);display:inline-flex">${REPEAT_ICON}</span>` : ""}</span><small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${isInc(e) ? "Income · " + esc(e.category) : esc(e.category) + " · " + esc(e.mode)} · ${esc(timeLabel(e.ts))}${e.series_id && !locked && sr && sr.active ? " · repeats monthly" : ""}${queue.some((q) => q.id === e.id) ? " · waiting to sync" : ""}</small></span></span>
+          <span style="display:flex;align-items:center;gap:6px;font-weight:600${isInc(e) ? ";color:var(--ok)" : ""}">${!mine ? LOCK_ICON("View only") : locked ? LOCK_ICON("Past month — locked") : ""}${isInc(e) ? "+" : ""}${inr(e.amount)}</span></${tag}>`; }).join("")
       : `<p class="muted" style="font-size:14px">Nothing logged ${isNow ? "yet this month" : "this month"}.</p>`}
     </div></div>`;
 }
@@ -392,6 +419,12 @@ function addView(a = state.add, editing = false) {
       ${list.map((c) => `<button class="chip ${c.name === a.cat ? "on" : ""}" data-act="cat" data-name="${esc(c.name)}">${esc(c.name)}</button>`).join("")}
       <button class="chip new" data-act="newCat" aria-label="Add a new category">+ New</button></div>
     ${inc ? "" : `<div class="modes" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${MODES.map((m) => `<button class="mode ${m === a.mode ? "on" : ""}" data-act="mode" data-mode="${m}">${m}</button>`).join("")}</div>`}
+    <button class="repeatrow ${a.repeat ? "on" : ""}" data-act="repeatTick" aria-pressed="${!!a.repeat}">
+      <span class="tick ${a.repeat ? "on" : ""}" aria-hidden="true">${a.repeat ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>` : ""}</span>
+      <span style="flex-grow:1;display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Repeats every month</span>
+        <span class="muted" style="font-size:13px">${a.repeat ? esc(repeatSummary(a)) : editing && a.seriesId ? "Stopped — no more entries will be added" : "Adds this automatically each month"}</span></span>
+      ${a.repeat ? `<span data-act="repeatEdit" style="font-size:14px;font-weight:600;color:var(--accent-text)">Edit</span>` : ""}
+    </button>
     ${a.adding ? `<div style="display:flex;flex-direction:column;gap:6px"><label for="aNew" style="font-size:12px;color:var(--muted)">New category name</label>
       <div style="display:flex;gap:8px"><input id="aNew" class="field" maxlength="40" placeholder="${inc ? "e.g. Bonus, Rent received" : "e.g. Kids, Pets, Gifts"}" value="${esc(a.draft)}" style="border-color:var(--accent)">
       <button class="ghost" data-act="cancelCat">Cancel</button><button class="ghost" data-act="saveCat" style="background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Add</button></div></div>`
@@ -400,6 +433,43 @@ function addView(a = state.add, editing = false) {
       `<button class="key" data-act="key" data-k="${k}" aria-label="${k === "del" ? "Delete digit" : k}">${k === "del" ? "⌫" : k}</button>`).join("")}</div>
     ${editing ? `<div style="display:flex;gap:10px"><button class="primary" data-act="delete" data-id="${esc(a.id)}" style="width:auto;padding:0 22px;background:transparent;border:1px solid var(--over);color:var(--over);font-size:16px">Delete</button>
       <button class="primary" data-act="save" style="flex:1">Save changes</button></div>` : `<button class="primary" data-act="save">${inc ? "Save income" : "Save"}</button>`}</div>`;
+}
+
+function sheetView() {
+  const sh = state.sheet, a = form();
+  if (sh.type === "repeat") {
+    const base = new Date((a.date || todayStr()) + "T12:00");
+    const pick = (months) => { const d = new Date(base); d.setMonth(d.getMonth() + months); return dateStr(d); };
+    const quick = [["3 months", 3], ["6 months", 6], ["1 year", 12], ["2 years", 24]];
+    return `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="Repeat every month">
+      <span class="grab" aria-hidden="true"></span>
+      <div style="display:flex;align-items:center;gap:10px;color:var(--accent-text)">${REPEAT_ICON}<span class="big" style="font-size:22px;color:var(--text)">Repeat every month?</span></div>
+      <p class="dim" style="margin:0;font-size:14px;line-height:1.5">${inr(Number(a.amt) || 0)} · ${esc(a.cat || "")}${a.kind === "income" ? " · income" : " · " + esc(a.mode)} will be <strong style="color:var(--text)">added automatically on the ${ordinal(Number((a.date || todayStr()).split("-")[2]))} of every month</strong>. If a month is shorter, it goes in on the last day.</p>
+      <span class="eyebrow">How long?</span>
+      <button class="opt ${sh.mode === "stop" ? "on" : ""}" data-act="sheetMode" data-v="stop"><span class="t">Until I stop it</span><span class="s">Keeps adding every month until you untick it</span></button>
+      <button class="opt ${sh.mode === "date" ? "on" : ""}" data-act="sheetMode" data-v="date"><span class="t">Until a date</span><span class="s">Stops after the date you pick</span></button>
+      ${sh.mode === "date" ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${quick.map(([l, mo]) => `<button class="mode ${sh.date === pick(mo) ? "on" : ""}" style="flex:0 0 auto;padding:0 12px" data-act="sheetQuick" data-v="${pick(mo)}">${l}</button>`).join("")}</div>
+        <label class="f">Last entry on<input id="untilDate" class="field" type="date" min="${esc(a.date || todayStr())}" value="${esc(sh.date || "")}"></label>` : ""}
+      <p class="muted" style="margin:0;font-size:12px;line-height:1.5">Past months' entries stay locked. You can only delete or stop it from the current month's entry.</p>
+      <div style="display:flex;gap:10px"><button class="ghost" data-act="sheetClose" style="height:52px;border-radius:26px;padding:0 20px">Cancel</button>
+        <button class="primary" data-act="repeatConfirm" style="flex:1;height:52px">Repeat monthly</button></div>
+    </div></div>`;
+  }
+  if (sh.type === "delete") {
+    const e = state.expenses.find((x) => x.id === sh.id) || {}, sr = seriesOf(e), mon = new Date(e.ts || Date.now()).toLocaleString("en-IN", { month: "long" });
+    const nextMon = new Date(new Date(e.ts || Date.now()).getFullYear(), new Date(e.ts || Date.now()).getMonth() + 1, 1).toLocaleString("en-IN", { month: "long" });
+    return `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="Delete repeating entry">
+      <span class="grab" aria-hidden="true"></span>
+      <span class="big" style="font-size:22px">This is a repeating entry</span>
+      <p class="dim" style="margin:0;font-size:14px;line-height:1.5">${esc(e.note || e.category || "")} · ${inr(e.amount || 0)} is added every month${sr && sr.until_ts ? " (until " + esc(fmtLong(sr.until_ts)) + ")" : ""}. What would you like to do?</p>
+      <button class="opt ${sh.how === "skip" ? "on" : ""}" data-act="delHow" data-v="skip"><span class="t">Skip this month only</span><span class="s">Removes ${mon}'s entry. It still repeats from ${nextMon}.</span></button>
+      <button class="opt ${sh.how === "stop" ? "on" : ""}" data-act="delHow" data-v="stop"><span class="t">Stop repeating, keep this entry</span><span class="s">${mon} stays. No more entries from ${nextMon}.</span></button>
+      <button class="opt danger ${sh.how === "delete" ? "on" : ""}" data-act="delHow" data-v="delete"><span class="t">Delete this entry and stop repeating</span><span class="s">Removes ${mon}'s entry and nothing more is added. Past months stay as they are.</span></button>
+      <div style="display:flex;gap:10px;margin-top:4px"><button class="ghost" data-act="sheetClose" style="height:52px;border-radius:26px;padding:0 20px">Cancel</button>
+        <button class="primary" data-act="delConfirm" style="flex:1;height:52px">Confirm</button></div>
+    </div></div>`;
+  }
+  return "";
 }
 
 function summarySentences(all, prevAll) {
@@ -555,7 +625,41 @@ async function onAction(btn) {
     $("#aAmt").textContent = inr(Number(a.amt)); return;
   }
   if (act === "cat") { keepAddInputs(); a.cat = btn.dataset.name; return render(); }
-  if (act === "mode") { keepAddInputs(); a.mode = btn.dataset.mode; return render(); }
+  if (act === "mode") {
+    keepAddInputs(); a.mode = btn.dataset.mode;
+    if (a.mode === "Auto-debit" && !a.repeatTouched && !a.seriesId) { a.repeat = true; a.until = null; }   // auto-debits usually repeat
+    return render();
+  }
+  if (act === "repeatEdit") { keepAddInputs(); state.sheet = { type: "repeat", mode: a.until ? "date" : "stop", date: a.until ? dateStr(new Date(a.until)) : "" }; return render(); }
+  if (act === "repeatTick") {
+    keepAddInputs(); a.repeatTouched = true;
+    if (a.repeat) { a.repeat = false; return render(); }
+    state.sheet = { type: "repeat", mode: a.until ? "date" : "stop", date: a.until ? dateStr(new Date(a.until)) : "" }; return render();
+  }
+  if (act === "sheetMode") { state.sheet.mode = btn.dataset.v; if (btn.dataset.v === "date" && !state.sheet.date) { const d = new Date((a.date || todayStr()) + "T12:00"); d.setFullYear(d.getFullYear() + 1); state.sheet.date = dateStr(d); } return render(); }
+  if (act === "sheetQuick") { state.sheet.date = btn.dataset.v; return render(); }
+  if (act === "sheetClose" || act === "sheetBg") { state.sheet = null; return render(); }
+  if (act === "repeatConfirm") {
+    const sh = state.sheet, inp = $("#untilDate");
+    if (inp && inp.value) sh.date = inp.value;
+    if (sh.mode === "date") {
+      if (!sh.date) return toast("Pick the last date");
+      const [y, m, d] = sh.date.split("-").map(Number);
+      a.until = new Date(y, m - 1, d, 23, 59).getTime();
+      if (a.until <= Date.now()) return toast("Pick a date in the future");
+    } else a.until = null;
+    a.repeat = true; a.repeatTouched = true; a.untilChanged = true; state.sheet = null; return render();
+  }
+  if (act === "delHow") { state.sheet.how = btn.dataset.v; return render(); }
+  if (act === "delConfirm") {
+    const { id, how } = state.sheet;
+    try { await api("/api/expenses/" + encodeURIComponent(id) + "?series=" + how, { method: "DELETE" }); }
+    catch (e) { return toast(e.code ? e.message : "You're offline — try again when connected"); }
+    state.sheet = null; state.edit = null;
+    if (how !== "stop") state.expenses = state.expenses.filter((x) => x.id !== id);
+    render(); toast(how === "skip" ? "Skipped this month" : how === "stop" ? "Stopped repeating" : "Deleted and stopped");
+    return refresh(true);
+  }
   if (act === "kind") { keepAddInputs(); if (a.kind !== btn.dataset.kind) { a.kind = btn.dataset.kind; a.cat = null; a.adding = false; } return render(); }
   if (act === "newCat") { keepAddInputs(); a.adding = true; a.draft = ""; render(); const i = $("#aNew"); if (i) i.focus(); return; }
   if (act === "cancelCat") { a.adding = false; return render(); }
@@ -581,18 +685,26 @@ async function onAction(btn) {
     } else when = a.date === todayStr() ? now : new Date(y, m - 1, d, 12, 0);
     const inc = a.kind === "income";
     const e = { id: state.edit ? a.id : crypto.randomUUID(), ts: when.getTime(), amount, category: a.cat, mode: inc ? "" : a.mode, note: a.note.trim(), kind: a.kind, owner: me() };
+    // repeating: tell the server to start, stop or change the monthly repeat
+    const wasRepeating = !!(state.edit && a.seriesId && a.seriesActive);
+    if (a.repeat && (!wasRepeating || a.untilChanged)) { e.repeat = true; e.until = a.until || null; }
+    else if (!a.repeat && wasRepeating) e.repeat = false;
+    if (state.edit && a.seriesId) { e.series_id = a.seriesId; e.month_key = a.monthKey; }
+    else if (a.repeat) { e.series_id = "pending"; e.month_key = thisYM(); }
     queue = queue.filter((q) => q.id !== e.id).concat([e]); LS.set("em.queue", queue);
     if (state.edit) {
       state.expenses = state.expenses.filter((x) => x.id !== e.id);
       if (inCycle(e)) state.expenses = state.expenses.concat([e]).sort((p, q) => q.ts - p.ts);
       state.edit = null; render(); toast("Updated " + (inc ? "+" : "") + inr(amount) + " · " + e.category);
       try { await flushQueue(); } catch (err) {}
-      return render();
+      return e.repeat !== undefined ? refresh(true) : render();
     }
     if (inCycle(e)) state.expenses = [e].concat(state.expenses).sort((p, q) => q.ts - p.ts);
-    state.add = { kind: a.kind, amt: "0", cat: a.cat, mode: a.mode, note: "", date: todayStr(), adding: false, draft: "" };
-    render(); toast("Saved " + (inc ? "+" : "") + inr(amount) + " · " + e.category);
+    state.add = { kind: a.kind, amt: "0", cat: a.cat, mode: a.mode, note: "", date: todayStr(), adding: false, draft: "",
+      repeat: a.mode === "Auto-debit" && a.kind !== "income", until: null };
+    render(); toast("Saved " + (inc ? "+" : "") + inr(amount) + " · " + e.category + (e.repeat ? " · repeats monthly" : ""));
     try { await flushQueue(); } catch (err) {}
+    if (e.repeat) await refresh(true);
     if (state.tab === "month") render();
     return;
   }
@@ -603,13 +715,18 @@ async function onAction(btn) {
   if (act === "openEntry") {
     const e = state.expenses.find((x) => x.id === btn.dataset.id);
     if (!e || ownerOf(e) !== me()) return;
+    if (isLocked(e)) return toast("Past months of a repeating entry are locked");
     const ds = dateStr(new Date(e.ts));
     state.edit = { kind: e.kind || "expense", id: e.id, amt: String(e.amount), cat: e.category, mode: e.mode === "Card" ? "Debit card" : e.mode || "UPI", note: e.note || "", date: ds, origDate: ds, origTs: e.ts, adding: false, draft: "" };
+    const sr = seriesOf(e);
+    Object.assign(state.edit, { seriesId: e.series_id || null, monthKey: e.month_key || null, seriesActive: !!(sr && sr.active),
+      repeat: !!(sr && sr.active), until: sr && sr.until_ts ? sr.until_ts : null, repeatTouched: true });
     render(); $("#app").scrollTop = 0; return;
   }
   if (act === "cancelEdit") { state.edit = null; return render(); }
   if (act === "delete") {
-    const id = btn.dataset.id;
+    const id = btn.dataset.id, ent = state.expenses.find((x) => x.id === id);
+    if (ent && ent.series_id && seriesOf(ent) && seriesOf(ent).active) { state.sheet = { type: "delete", id, how: "skip" }; return render(); }
     if (queue.some((q) => q.id === id)) { queue = queue.filter((q) => q.id !== id); LS.set("em.queue", queue); }
     try { await api("/api/expenses/" + encodeURIComponent(id), { method: "DELETE" }); }
     catch (e) { return toast(e.code ? e.message : "You're offline — delete when connected"); }
@@ -671,6 +788,7 @@ document.addEventListener("click", (ev) => {
   const tab = ev.target.closest("nav button");
   if (tab) { keepAddInputs(); state.tab = tab.dataset.tab; state.edit = null; state.pickStart = false; render(); $("#app").scrollTop = 0; if (tab.dataset.tab !== "add") refresh(true); return; }
   const btn = ev.target.closest("[data-act]");
+  if (btn && btn.dataset.act === "sheetBg" && ev.target !== btn) return;   // taps inside the pop-up don't close it
   if (btn) onAction(btn);
 });
 document.addEventListener("change", (ev) => { if (ev.target.id === "aDate" && ev.target.value) form().date = ev.target.value; });
