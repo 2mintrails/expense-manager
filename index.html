@@ -98,6 +98,11 @@
   .opt .t { font-size:15px; font-weight:600; } .opt .s { font-size:13px; color:var(--muted); line-height:1.4; }
   .tick { width:24px; height:24px; border-radius:7px; border:2px solid var(--line); display:flex; align-items:center; justify-content:center; flex-shrink:0; }
   .tick.on { background:var(--accent); border-color:var(--accent); }
+  .switchbtn { position:absolute; right:0; top:50%; transform:translateY(-50%); background:none; border:none; padding:4px; display:flex; flex-direction:column; align-items:center; gap:4px; min-width:52px; min-height:52px; justify-content:center; }
+  .sw { width:46px; height:28px; border-radius:14px; background:var(--line); position:relative; display:block; transition:background .15s; }
+  .sw > span { position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:11px; background:#FFFFFF; box-shadow:0 1px 2px rgba(0,0,0,.25); transition:left .15s; }
+  .sw.on { background:var(--accent); } .sw.on > span { left:21px; }
+  .swl { font-size:11px; font-weight:600; color:var(--muted); } .sw.on + .swl { color:var(--accent-text); }
   .repeatrow { display:flex; align-items:center; gap:12px; border:1px solid var(--soft); background:var(--card); border-radius:14px; padding:10px 14px; width:100%; text-align:left; }
   .repeatrow.on { border-color:var(--accent); }
   .daygrid { display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:6px; }
@@ -129,7 +134,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.0";
+const APP_VERSION = "3.1";
 // ---- the house: two people, each signed in with their own PIN ----
 let users = LS.get("em.users", [{ id: "shivam", name: "Shivam" }, { id: "wife", name: "Wife" }]);
 const me = () => (cfg && cfg.user) || "shivam";
@@ -412,19 +417,15 @@ function addView(a = state.add, editing = false) {
   return `<div class="wrap ${inc ? "inc" : ""}">
     <div class="row">${editing ? `<button class="ghost" data-act="cancelEdit" aria-label="Cancel editing" style="border:none;padding:0 6px 0 0;color:var(--dim);font-size:26px">‹</button>` : ""}${seg}
       <input id="aDate" type="date" value="${esc(a.date)}" max="${todayStr()}" aria-label="Date" style="background:none;border:none;color:var(--muted);font-size:16px;text-align:right;max-width:150px"></div>
-    <div style="display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0">
+    <div style="position:relative;display:flex;flex-direction:column;align-items:center;gap:4px;padding:2px 0">
       <span id="aAmt" class="big" style="font-size:48px">${inr(Number(a.amt))}</span>
-      <span style="font-size:14px;color:var(--accent-text);font-weight:600">${esc(a.cat || "Pick a category")} · ${inc ? "income" : esc(a.mode)}</span></div>
+      <span style="font-size:14px;color:var(--accent-text);font-weight:600;text-align:center;padding:0 64px">${esc(a.cat || "Pick a category")} · ${inc ? "income" : esc(a.mode)}${a.repeat ? ` · <span data-act="repeatEdit" style="text-decoration:underline dotted;text-underline-offset:3px">↻ ${a.until ? "till " + esc(new Date(a.until).toLocaleDateString("en-IN", { month: "short", year: "numeric" })) : "monthly"}</span>` : ""}</span>
+      <button class="switchbtn" data-act="repeatTick" role="switch" aria-checked="${!!a.repeat}" aria-label="Repeat every month">
+        <span class="sw ${a.repeat ? "on" : ""}" aria-hidden="true"><span></span></span><span class="swl">Repeat</span></button></div>
     <div class="chips">
       ${list.map((c) => `<button class="chip ${c.name === a.cat ? "on" : ""}" data-act="cat" data-name="${esc(c.name)}">${esc(c.name)}</button>`).join("")}
       <button class="chip new" data-act="newCat" aria-label="Add a new category">+ New</button></div>
     ${inc ? "" : `<div class="modes" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${MODES.map((m) => `<button class="mode ${m === a.mode ? "on" : ""}" data-act="mode" data-mode="${m}">${m}</button>`).join("")}</div>`}
-    <button class="repeatrow ${a.repeat ? "on" : ""}" data-act="repeatTick" aria-pressed="${!!a.repeat}">
-      <span class="tick ${a.repeat ? "on" : ""}" aria-hidden="true">${a.repeat ? `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--on-accent)" stroke-width="3"><path d="M5 12l5 5 9-10"/></svg>` : ""}</span>
-      <span style="flex-grow:1;display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Repeats every month</span>
-        <span class="muted" style="font-size:13px">${a.repeat ? esc(repeatSummary(a)) : editing && a.seriesId ? "Stopped — no more entries will be added" : "Adds this automatically each month"}</span></span>
-      ${a.repeat ? `<span data-act="repeatEdit" style="font-size:14px;font-weight:600;color:var(--accent-text)">Edit</span>` : ""}
-    </button>
     ${a.adding ? `<div style="display:flex;flex-direction:column;gap:6px"><label for="aNew" style="font-size:12px;color:var(--muted)">New category name</label>
       <div style="display:flex;gap:8px"><input id="aNew" class="field" maxlength="40" placeholder="${inc ? "e.g. Bonus, Rent received" : "e.g. Kids, Pets, Gifts"}" value="${esc(a.draft)}" style="border-color:var(--accent)">
       <button class="ghost" data-act="cancelCat">Cancel</button><button class="ghost" data-act="saveCat" style="background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Add</button></div></div>`
@@ -627,7 +628,8 @@ async function onAction(btn) {
   if (act === "cat") { keepAddInputs(); a.cat = btn.dataset.name; return render(); }
   if (act === "mode") {
     keepAddInputs(); a.mode = btn.dataset.mode;
-    if (a.mode === "Auto-debit" && !a.repeatTouched && !a.seriesId) { a.repeat = true; a.until = null; }   // auto-debits usually repeat
+    // Repeat is on by default only for Auto-debit; off for everything else (unless you set it yourself)
+    if (!a.repeatTouched && !a.seriesId) { a.repeat = a.mode === "Auto-debit"; a.until = null; }
     return render();
   }
   if (act === "repeatEdit") { keepAddInputs(); state.sheet = { type: "repeat", mode: a.until ? "date" : "stop", date: a.until ? dateStr(new Date(a.until)) : "" }; return render(); }
