@@ -34,7 +34,7 @@ It shows this month against your budgets, a month-end summary in plain words, an
 
 ## Two people (Home)
 
-Shivam and Wife (each can rename themselves in Settings → Your name) sign in with their own PIN, so every entry is tagged to whoever added it.
+Shivam and Wife (each can rename themselves in Settings → Your name) sign in with their own PIN on an anonymous "Enter PIN" screen — the PIN decides who you are. 5 wrong tries locks it (15 min, doubling each time up to 24 h). Use 8+ digit PINs, so every entry is tagged to whoever added it.
 The **Home | Shivam | Wife** switch on Month and Summary shows both of you added up, or one person.
 You can see each other's entries but only edit your own. Category names are shared; budgets are per person (Home adds them up).
 

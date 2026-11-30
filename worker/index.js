@@ -13,8 +13,9 @@ const USERS = [
   { id: "wife", name: "Wife", pinVar: "APP_PIN_WIFE" },
 ];
 const USER_IDS = USERS.map((u) => u.id);
-const MAX_FAILS = 8;               // wrong PINs allowed before a lockout
-const LOCK_MS = 15 * 60 * 1000;    // lockout length
+const MAX_FAILS = 5;               // wrong PINs allowed before a lockout
+const LOCK_MS = 15 * 60 * 1000;    // first lockout; each further one doubles (15 min, 30, 1 h, 2 h … up to 24 h)
+const LOCK_MAX_MS = 24 * 3600 * 1000;
 
 export class Store extends DurableObject {
   constructor(ctx, env) {
@@ -81,9 +82,14 @@ export class Store extends DurableObject {
   recordPin(match, now) {
     const lockUntil = Number(this.meta("lockUntil", 0));
     if (lockUntil > now) return "locked";
-    if (match) { this.setMeta("fails", 0); return "ok"; }
+    if (match) { this.setMeta("fails", 0); this.setMeta("locks", 0); return "ok"; }
     const fails = Number(this.meta("fails", 0)) + 1;
-    if (fails >= MAX_FAILS) { this.setMeta("fails", 0); this.setMeta("lockUntil", now + LOCK_MS); return "locked"; }
+    if (fails >= MAX_FAILS) {
+      const locks = Number(this.meta("locks", 0));
+      this.setMeta("fails", 0); this.setMeta("locks", locks + 1);
+      this.setMeta("lockUntil", now + Math.min(LOCK_MAX_MS, LOCK_MS * 2 ** locks));
+      return "locked";
+    }
     this.setMeta("fails", fails);
     return "wrong";
   }
@@ -299,7 +305,7 @@ export default {
       if (env[u.pinVar] && (await pinMatches(given, env[u.pinVar]))) { user = u; break; }
     }
     const pinState = await store.recordPin(!!user, Date.now());
-    if (pinState === "locked") return json({ error: "locked", message: "Too many wrong PINs. Try again in 15 minutes." }, 429, headers);
+    if (pinState === "locked") return json({ error: "locked", message: "Too many attempts. Try again later." }, 429, headers);
     if (pinState !== "ok") return json({ error: "wrong pin" }, 401, headers);
 
     const path = url.pathname;

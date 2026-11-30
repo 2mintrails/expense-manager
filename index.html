@@ -134,9 +134,10 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.1";
+const APP_VERSION = "3.2";
 // ---- the house: two people, each signed in with their own PIN ----
-let users = LS.get("em.users", [{ id: "shivam", name: "Shivam" }, { id: "wife", name: "Wife" }]);
+const SERVER = "https://expense-manager.twominutetrails.workers.dev";
+let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
 const me = () => (cfg && cfg.user) || "shivam";
 const userName = (id) => (users.find((u) => u.id === id) || { name: id }).name;
 const USER_COLORS = new Proxy([], { get: (t, k) => (isLight() ? ["#B8893A", "#A86F7E"] : ["#C9A96E", "#B7949E"])[k] });
@@ -252,8 +253,8 @@ async function api(path, opts = {}) {
     ...opts,
     headers: { "X-PIN": cfg.pin, ...(opts.body ? { "Content-Type": "application/json" } : {}) },
   });
-  if (res.status === 401) throw Object.assign(new Error("Wrong PIN"), { code: 401 });
-  if (res.status === 429) throw Object.assign(new Error("Too many wrong PINs. Try again in 15 minutes."), { code: 429 });
+  if (res.status === 401) throw Object.assign(new Error("Incorrect PIN"), { code: 401 });
+  if (res.status === 429) throw Object.assign(new Error("Too many attempts. Try again later."), { code: 429 });
   if (res.status === 403) { const b = await res.json().catch(() => ({})); throw Object.assign(new Error(b.message || "That entry belongs to someone else."), { code: 403 }); }
   if (res.status === 400) throw Object.assign(new Error("The server didn't accept that entry"), { code: 400 });
   if (!res.ok) throw new Error("Server error (" + res.status + ")");
@@ -301,7 +302,7 @@ async function flushQueue() {
 async function refresh(quiet) {
   try { await loadMe(); await flushQueue(); await Promise.all([loadCats(), loadMonth(), loadSeries()]); render(); }
   catch (err) {
-    if (err.code === 401) { cfg = null; LS.set("em.cfg", null); render(); toast("PIN changed — please enter it again"); return; }
+    if (err.code === 401) { cfg = null; LS.set("em.cfg", null); render(); toast("Please enter your PIN again"); return; }
     if (!quiet) toast(err.code === 429 ? err.message : "Offline — showing saved data");
     render();
   }
@@ -319,17 +320,13 @@ function render() {
 }
 
 function setupView() {
-  return `<div class="wrap" style="padding-top:48px">
-    <span class="eyebrow">Home</span>
-    <div class="big" style="font-size:32px">Who's using this phone?</div>
-    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px">
-      ${users.map((u) => `<button class="pick ${state.pick === u.id ? "on" : ""}" data-act="pick" data-id="${esc(u.id)}" style="--accent:${userColor(u.id)}">${badge(u.id).replace("26px", "36px")}${esc(u.name)}</button>`).join("")}</div>
-    <label class="f">${esc(userName(state.pick))}'s PIN<input id="sPin" class="field" type="password" inputmode="numeric" autocomplete="current-password"></label>
-    <button class="primary" data-act="connect">Sign in</button>
-    <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Each of you has your own PIN. Everything you add is tagged to you; you can both see the whole house.</p>
-    <details class="muted" style="font-size:13px"><summary>Server address</summary>
-      <input id="sApi" class="field" type="url" inputmode="url" autocomplete="off" value="${esc((cfg && cfg.api) || LS.get("em.api", "https://expense-manager.twominutetrails.workers.dev"))}" style="margin-top:8px" aria-label="Server address"></details>
-    <p id="sErr" class="muted" style="margin:0;font-size:14px"></p></div>`;
+  // Locked screen: nothing about who uses the app. The PIN alone decides who you are.
+  return `<div class="wrap" style="min-height:100%;justify-content:center;align-items:center;gap:20px;max-width:360px">
+    <span style="width:64px;height:64px;border-radius:32px;background:var(--card);display:flex;align-items:center;justify-content:center"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="var(--dim)" stroke-width="1.8" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+    <h1 class="big" style="margin:0;font-size:26px">Enter PIN</h1>
+    <input id="sPin" class="field" type="password" inputmode="numeric" autocomplete="current-password" aria-label="PIN" style="height:56px;text-align:center;font-size:24px;letter-spacing:.4em">
+    <button class="primary" data-act="connect">Unlock</button>
+    <p id="sErr" role="alert" style="margin:0;min-height:20px;font-size:14px;color:var(--over)"></p></div>`;
 }
 
 function totals(list) { const t = {}; list.forEach((e) => { t[e.category] = (t[e.category] || 0) + e.amount; }); return t; }
@@ -607,16 +604,15 @@ async function onAction(btn) {
   if (act === "pick") { state.pick = btn.dataset.id; const p = $("#sPin").value; render(); $("#sPin").value = p; $("#sPin").focus(); return; }
   if (act === "who") { state.who = btn.dataset.who; state.whoTouched = true; return render(); }
   if (act === "connect") {
-    const apiUrl = $("#sApi").value.trim().replace(/\/+$/, ""), pin = $("#sPin").value.trim();
-    if (!/^https:\/\//.test(apiUrl) || !pin) { $("#sErr").textContent = "Enter your PIN."; return; }
+    const apiUrl = LS.get("em.api", SERVER), pin = $("#sPin").value.trim();
+    if (!pin) { $("#sErr").textContent = "Enter your PIN"; return; }
     cfg = { api: apiUrl, pin };
     try {
       const r = await api("/api/me");
-      if (r.user !== state.pick) { cfg = null; $("#sErr").textContent = "That PIN isn't " + userName(state.pick) + "'s."; return; }
       cfg.user = r.user; users = r.users; LS.set("em.users", users); LS.set("em.cfg", cfg); LS.set("em.api", apiUrl);
       state.who = r.user; state.whoTouched = false; await refresh();
     }
-    catch (e) { cfg = null; $("#nav").classList.add("hidden"); $("#sErr").textContent = e.code ? e.message : "Couldn't reach the server. Check the address."; }
+    catch (e) { cfg = null; $("#nav").classList.add("hidden"); $("#sPin").value = ""; $("#sErr").textContent = e.code === 401 ? "Incorrect PIN" : e.code ? e.message : "Can't connect right now"; }
     return;
   }
   if (act === "key") {
@@ -793,6 +789,7 @@ document.addEventListener("click", (ev) => {
   if (btn && btn.dataset.act === "sheetBg" && ev.target !== btn) return;   // taps inside the pop-up don't close it
   if (btn) onAction(btn);
 });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.id === "sPin") { const b = document.querySelector('[data-act="connect"]'); if (b) onAction(b); } });
 document.addEventListener("change", (ev) => { if (ev.target.id === "aDate" && ev.target.value) form().date = ev.target.value; });
 window.addEventListener("online", () => refresh(true));
 document.addEventListener("visibilitychange", () => { if (!document.hidden && cfg) refresh(true); });
