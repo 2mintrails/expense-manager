@@ -134,7 +134,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.2";
+const APP_VERSION = "3.3";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -170,15 +170,68 @@ const spends = (l) => l.filter((e) => !isInc(e));
 const incomes = (l) => l.filter(isInc);
 const catsFor = (k) => (k === "income" ? incCats : cats);
 // Each category keeps the same soft colour: by its place in Settings, or a stable pick for old names.
-const PALETTE_DARK = ["#C9A96E", "#7FB3A8", "#8FA3C7", "#B7949E", "#A3B38A", "#C49A7A", "#9C93C4", "#8DB0C2"];
-const PALETTE_LIGHT = ["#B8893A", "#4E9384", "#5E78A8", "#A86F7E", "#7A8F55", "#A8724E", "#7A6FB0", "#5A8CA6"];
+// Chart colours: 8 hues checked to stay distinguishable (incl. colour-blind) on the dark and light cards.
+const PALETTE_DARK = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef", "#eb6263"];
+const PALETTE_LIGHT = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"];
 const isLight = () => document.documentElement.dataset.theme === "light";
 const PALETTE = new Proxy([], { get: (t, k) => (isLight() ? PALETTE_LIGHT : PALETTE_DARK)[k] });
+const OTHER_COLOR = () => (isLight() ? "#9AA0A6" : "#6B7280");
+const LEFT_COLOR = () => (isLight() ? "#E2DDD3" : "#3A3F48");
+// Each category spent on this month (across the whole house) gets a colour in Settings order,
+// so the same category has the same colour in Home, Shivam and Wife. Beyond 8 → "Other".
+function chartSlots() {
+  const used = new Set(spends(state.expenses).map((e) => e.category));
+  const order = cats.map((c) => c.name).filter((n) => used.has(n));
+  used.forEach((n) => { if (!order.includes(n)) order.push(n); });
+  return order;
+}
 function catColor(name) {
-  const i = cats.findIndex((c) => c.name === name);
-  if (i >= 0) return PALETTE[i % PALETTE.length];
-  let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PALETTE[h % PALETTE.length];
+  const i = chartSlots().indexOf(name);
+  return i >= 0 && i < 8 ? PALETTE[i] : OTHER_COLOR();
+}
+// [name, amount] sorted biggest first, with categories past the 8 colours folded into "Other"
+function chartItems(list) {
+  const t = totals(spends(list)), slots = chartSlots();
+  const items = []; let other = 0;
+  Object.entries(t).forEach(([n, a]) => { const i = slots.indexOf(n); if (i >= 0 && i < 8) items.push([n, a]); else other += a; });
+  items.sort((a, b) => b[1] - a[1]);
+  if (other) items.push(["Other", other]);
+  return items;
+}
+const colorOf = (n) => (n === "Other" ? OTHER_COLOR() : n === "Left" ? LEFT_COLOR() : catColor(n));
+const pct = (a, t) => (t ? Math.round(a / t * 100) : 0) + "%";
+// Option C: one bar split by category + two-column legend
+function shareBar(list) {
+  const items = chartItems(list), total = items.reduce((s2, [, a]) => s2 + a, 0);
+  if (!total) return "";
+  return `<div class="card" style="gap:10px">
+    <div class="row"><span class="eyebrow">Where it went</span><span class="big" style="font-size:20px">${inr(total)}</span></div>
+    <div role="img" aria-label="Spending by category" style="display:flex;gap:2px;height:16px;border-radius:8px;overflow:hidden">
+      ${items.map(([n, a]) => `<span style="flex:${a} 1 0;min-width:4px;background:${colorOf(n)}"></span>`).join("")}</div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px">
+      ${items.map(([n, a]) => `<div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:3px 0;min-width:0"><span style="width:10px;height:10px;border-radius:3px;flex-shrink:0;background:${colorOf(n)}" aria-hidden="true"></span><span style="flex-grow:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span><span class="muted">${pct(a, total)}</span></div>`).join("")}</div>
+  </div>`;
+}
+// Option B: donut of income (grey slice = money left); without income, a donut of spending
+function incomeDonut(list) {
+  const items = chartItems(list), spent = items.reduce((s2, [, a]) => s2 + a, 0), income = sum(incomes(list));
+  if (!spent && !income) return "";
+  const withIncome = income > 0, left = Math.max(0, income - spent), total = withIncome ? Math.max(income, spent) : spent;
+  const slices = withIncome && left ? items.concat([["Left", left]]) : items;
+  const r = 72, w = 22, size = 200, C = 2 * Math.PI * r; let off = 0;
+  const arcs = slices.map(([n, a]) => { const L = C * a / total, seg = Math.max(L - 2, 0.8);
+    const el = `<circle cx="100" cy="100" r="${r}" fill="none" stroke="${colorOf(n)}" stroke-width="${w}" stroke-dasharray="${seg.toFixed(2)} ${(C - seg).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" transform="rotate(-90 100 100)"><title>${esc(n)} ${inr(a)}</title></circle>`;
+    off += L; return el; }).join("");
+  const top = withIncome ? (spent > income ? "Spent more than earned" : "Spent " + pct(spent, income)) : "Spent";
+  const big = withIncome ? (spent > income ? "−" + inr(spent - income) : inr(left) + " left") : inr(spent);
+  return `<div class="card" style="gap:10px">
+    <span class="eyebrow">${withIncome ? "Share of income" : "Where it went"}</span>
+    <div style="display:flex;justify-content:center"><svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${withIncome ? "Spending as a share of income" : "Spending by category"}">${arcs}
+      <text x="100" y="92" text-anchor="middle" font-size="12" fill="var(--muted)" font-family="Inter, sans-serif">${esc(top)}</text>
+      <text x="100" y="116" text-anchor="middle" font-size="20" font-weight="700" fill="var(--text)" font-family="Space Grotesk, sans-serif">${esc(big)}</text></svg></div>
+    <div style="display:flex;flex-direction:column">${slices.map(([n, a]) => `<div style="display:grid;grid-template-columns:12px 1fr auto 44px;gap:10px;align-items:center;font-size:14px;padding:5px 0"><span style="width:10px;height:10px;border-radius:3px;background:${colorOf(n)}" aria-hidden="true"></span><span>${esc(n)}</span><span class="dim">${inr(a)}</span><span class="muted" style="text-align:right;font-size:13px">${pct(a, withIncome ? income : spent)}</span></div>`).join("")}</div>
+    <span class="muted" style="font-size:12px">${withIncome ? "% of income" : "% of what was spent"}</span>
+  </div>`;
 }
 const dot = (name) => `<span aria-hidden="true" style="width:8px;height:8px;border-radius:4px;flex-shrink:0;background:${catColor(name)}"></span>`;
 let monthCache = LS.get("em.month", {});     // last loaded month, for instant start
@@ -388,15 +441,7 @@ function monthView() {
           : budget ? `<span>${left >= 0 ? inr(left) + " under budget" : inr(-left) + " over budget"}</span>` : `<span>Set budgets in Settings to track limits</span>`}
         ${isNow && daysLeft ? `<span>${daysLeft} day${daysLeft === 1 ? "" : "s"} left</span>` : ""}</div>
     </div>
-    ${rows.length ? `<div style="display:flex;flex-direction:column;gap:12px"><span class="eyebrow">${home ? "Budgets · both of you" : other ? "Their budgets" : "By category"}</span>
-      ${rows.map((r) => {
-        const over = r.b && r.s > r.b, near = r.b && !over && r.s / r.b >= .9;
-        const color = over ? "var(--over)" : catColor(r.n);
-        const w = r.b ? Math.min(100, Math.round(r.s / r.b * 100)) : 100;
-        return `<div style="display:flex;flex-direction:column;gap:6px"><div class="row" style="font-size:14px"><span style="display:flex;align-items:center;gap:8px">${dot(r.n)}${esc(r.n)}</span>
-          <span style="color:${over ? "var(--over)" : "var(--dim)"}">${inr(r.s)}${r.b ? " / " + inr(r.b) : ""}</span></div>
-          <div class="bar" style="height:6px" aria-hidden="true"><div style="width:${w}%;background:${color}"></div></div></div>`;
-      }).join("")}</div>` : ""}
+    ${shareBar(L)}
     <div><span class="eyebrow">${home ? "Entries · both" : "Entries"}</span>
       ${L.length ? L.map((e) => { const mine = ownerOf(e) === me(), locked = isLocked(e), tag = mine && !locked ? "button" : "div", sr = seriesOf(e);
         return `<${tag} class="entry" ${tag === "button" ? `data-act="openEntry" data-id="${esc(e.id)}"` : ""}>
@@ -518,9 +563,7 @@ function summaryView() {
       ${budget ? `<span style="font-size:15px;font-weight:500;color:${spent > budget ? "var(--over)" : "var(--ok)"}">${inr(Math.abs(budget - spent))} ${spent > budget ? "over" : "under"} ${state.who === "home" ? "the combined" : state.who === me() ? "your" : "their"} ${inr(budget)} budget</span>` : ""}</div>
     <div class="card"><span class="eyebrow">In plain words</span>
       ${summarySentences(all, viewList(state.prev)).map((s) => `<p style="margin:0;font-size:15px;line-height:1.5">${esc(s)}</p>`).join("")}</div>
-    ${ranked.length ? `<div style="display:flex;flex-direction:column;gap:12px"><span class="eyebrow">Where it went</span><div class="hbars">
-      ${ranked.map(([n, a]) => `<div class="hbar"><span style="display:flex;align-items:center;gap:8px;min-width:0">${dot(n)}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span></span><div class="bar" style="height:10px;background:var(--soft)" aria-hidden="true"><div style="width:${Math.round(a / max * 100)}%;background:${catColor(n)}"></div></div><span class="dim" style="text-align:right">${inr(a)}</span></div>`).join("")}
-      </div></div>` : ""}
+    ${incomeDonut(all)}
     <div style="display:flex;gap:10px">
       <div class="card" style="flex:1;padding:14px;gap:4px;border-radius:14px"><span class="muted" style="font-size:12px">Entries logged</span><span class="big" style="font-size:24px">${cur.length}</span></div>
       <div class="card" style="flex:1;padding:14px;gap:4px;border-radius:14px"><span class="muted" style="font-size:12px">Biggest single spend</span><span class="big" style="font-size:24px">${biggest ? inr(biggest.amount) : "—"}</span></div>
