@@ -134,7 +134,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.5";
+const APP_VERSION = "3.6";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -208,8 +208,8 @@ function shareBar(list) {
     <div class="row"><span class="eyebrow">Where it went</span><span class="big" style="font-size:20px">${inr(total)}</span></div>
     <div role="img" aria-label="Spending by category" style="display:flex;gap:2px;height:16px;border-radius:8px;overflow:hidden">
       ${items.map(([n, a]) => `<span style="flex:${a} 1 0;min-width:4px;background:${colorOf(n)}"></span>`).join("")}</div>
-    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 14px">
-      ${items.map(([n, a]) => `<div style="display:flex;align-items:center;gap:8px;font-size:13px;padding:3px 0;min-width:0"><span style="width:10px;height:10px;border-radius:3px;flex-shrink:0;background:${colorOf(n)}" aria-hidden="true"></span><span style="flex-grow:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span><span class="muted">${pct(a, total)}</span></div>`).join("")}</div>
+    <div style="display:flex;flex-direction:column">
+      ${items.map(([n, a]) => `<div style="display:grid;grid-template-columns:10px minmax(0,1fr) auto 40px;gap:10px;align-items:center;font-size:14px;padding:5px 0;border-top:0.5px solid var(--line)"><span style="width:10px;height:10px;border-radius:3px;background:${colorOf(n)}" aria-hidden="true"></span><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(n)}</span><strong style="font-weight:600">${inr(a)}</strong><span class="muted" style="text-align:right">${pct(a, total)}</span></div>`).join("")}</div>
   </div>`;
 }
 // Option B: donut of income (grey slice = money left); without income, a donut of spending
