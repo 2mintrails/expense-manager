@@ -134,7 +134,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.6";
+const APP_VERSION = "3.7";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -180,9 +180,12 @@ const LEFT_COLOR = () => (isLight() ? "#E2DDD3" : "#3A3F48");
 // Each category spent on this month (across the whole house) gets a colour in Settings order,
 // so the same category has the same colour in Home, Shivam and Wife. Beyond 8 → "Other".
 function chartSlots() {
-  const used = new Set(spends(state.expenses).map((e) => e.category));
-  const order = cats.map((c) => c.name).filter((n) => used.has(n));
-  used.forEach((n) => { if (!order.includes(n)) order.push(n); });
+  // The 8 categories with the most spending this month (whole house) get colours, kept in Settings
+  // order so each one looks the same in Home, Shivam and Wife; anything smaller folds into "Other".
+  const t = totals(spends(state.expenses));
+  const top = new Set(Object.entries(t).sort((x, y) => y[1] - x[1]).slice(0, 8).map(([n]) => n));
+  const order = cats.map((c) => c.name).filter((n) => top.has(n));
+  top.forEach((n) => { if (!order.includes(n)) order.push(n); });
   return order;
 }
 function catColor(name) {
