@@ -26,7 +26,7 @@ It shows this month against your budgets, a month-end summary in plain words, an
 ## Everyday use
 
 - **Add** — type the amount, tap a category and payment mode, Save. Change the date at the top to log something from an earlier day. **+ New** adds a category on the spot.
-- **Month** — spent vs budget, safe-to-spend per day, each category's bar (orange = over budget), all entries. Tap an entry to edit or delete it.
+- **Month** — spent vs budget, safe-to-spend per day, each category's bar (orange = over budget), all entries. Tap an entry to edit or delete it. The **All categories ▾** button in the Spent card shows one category only (amount + entries); ✕ Clear filter goes back. Each entry shows its date and the time it was last saved (added or edited); entries from before v3.8 show the date only.
 - **Summary** — the month in plain words, compared with the month before. Use ‹ › to see past months.
 - **Settings** — rename categories, set your monthly budgets (0 = no limit), your name, the day your month starts (e.g. 25th for salary day; Home adds up each person's own month), download a CSV backup, or sign out.
 - **Repeating entries** — tick "Repeats every month" (auto-ticked for Auto-debit), choose until you stop it or until a date. The server adds it on the same day each month (last day for short months). Past months are locked; from the current month's entry you can skip that month, stop repeating, or delete and stop.

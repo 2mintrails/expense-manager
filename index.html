@@ -134,7 +134,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.7";
+const APP_VERSION = "3.8";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -252,6 +252,7 @@ const state = {
   who: (cfg && cfg.user) || "home",          // opens on the signed-in person; Home | a person
   whoTouched: false,
   pick: "shivam",                            // profile chosen on the sign-in screen
+  catFilter: null,                           // Month page: show one expense category only (null = all)
 };
 
 // ---------------- small helpers ----------------
@@ -295,13 +296,14 @@ const cacheKey = () => users.map((u) => u.id + ":" + startDay(u.id)).join(",") +
 function dateStr(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
 function todayStr() { return dateStr(new Date()); }
 const form = () => state.edit || state.add;
-function timeLabel(ts) {
-  const d = new Date(ts), now = new Date();
-  const t = d.toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+// "12 Nov · 10:50 pm": the entry's date, then the time it was last saved (added or edited).
+// Entries saved before v3.8 have no saved time, so they show the date only.
+function timeLabel(e) {
+  const d = new Date(e.ts), now = new Date();
   const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === now.toDateString()) return t;
-  if (d.toDateString() === y.toDateString()) return "Yesterday";
-  return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  const day = d.toDateString() === now.toDateString() ? "Today" : d.toDateString() === y.toDateString() ? "Yesterday"
+    : d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return e.updated_at ? day + " · " + new Date(e.updated_at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" }) : day;
 }
 let toastTimer;
 function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 2200); }
@@ -397,6 +399,7 @@ function whoSwitch() {
 }
 function monthView() {
   const L = viewList(state.expenses), home = state.who === "home", other = !home && state.who !== me();
+  const F = state.catFilter, shown = F ? L.filter((e) => !isInc(e) && e.category === F) : L;
   const spent = sum(spends(L)), income = sum(incomes(L));
   const onCC = sum(L.filter(isCC)), fromAccount = spent - onCC;
   const budget = cats.reduce((s, c) => s + budgetOf(c), 0);
@@ -437,8 +440,8 @@ function monthView() {
       ${onCC ? `<span class="muted" style="font-size:12px;line-height:1.4">Credit card spends count in the budget, but aren't taken from income.</span>` : ""}
       ${people ? `<div style="height:1px;background:var(--line)"></div><div style="display:flex;flex-direction:column;gap:6px">${people}</div>` : ""}
     </div>` : home && state.expenses.length ? `<div class="card" style="gap:6px">${people}</div>` : ""}
-    <div class="card">
-      <span class="muted" style="font-size:13px">${isNow ? "Spent so far" : "Spent"}</span>
+    ${F ? filteredCard(F, L, isNow) : `<div class="card">
+      <div class="row"><span class="muted" style="font-size:13px">${isNow ? "Spent so far" : "Spent"}</span>${filterBtn(null)}</div>
       <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big" style="font-size:40px">${inr(spent)}</span>
         ${budget ? `<span class="muted" style="font-size:14px">of ${inr(budget)}</span>` : ""}</div>
       ${budget ? `<div class="bar" aria-hidden="true"><div style="width:${pct}%;background:${spent > budget ? "var(--over)" : "var(--accent)"}"></div></div>` : ""}
@@ -446,15 +449,34 @@ function monthView() {
         ${budget && isNow ? (left > 0 ? `<span>Safe to spend today: <strong style="color:var(--text)">${inr(safe)}</strong></span>` : `<span style="color:var(--over)">${inr(-left)} over budget</span>`)
           : budget ? `<span>${left >= 0 ? inr(left) + " under budget" : inr(-left) + " over budget"}</span>` : `<span>Set budgets in Settings to track limits</span>`}
         ${isNow && daysLeft ? `<span>${daysLeft} day${daysLeft === 1 ? "" : "s"} left</span>` : ""}</div>
-    </div>
+    </div>`}
     ${shareBar(L)}
-    <div><span class="eyebrow">${home ? "Entries · both" : "Entries"}</span>
-      ${L.length ? L.map((e) => { const mine = ownerOf(e) === me(), locked = isLocked(e), tag = mine && !locked ? "button" : "div", sr = seriesOf(e);
+    <div><span class="eyebrow">${F ? esc(F) + " entries" : "Entries"}${home ? " · both" : ""}</span>
+      ${shown.length ? shown.map((e) => { const mine = ownerOf(e) === me(), locked = isLocked(e), tag = mine && !locked ? "button" : "div", sr = seriesOf(e);
         return `<${tag} class="entry" ${tag === "button" ? `data-act="openEntry" data-id="${esc(e.id)}"` : ""}>
-          <span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span><span style="display:inline-flex;align-items:center;gap:6px">${esc(e.note || e.category)}${e.series_id && !locked ? `<span style="color:var(--accent-text);display:inline-flex">${REPEAT_ICON}</span>` : ""}</span><small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${isInc(e) ? "Income · " + esc(e.category) : esc(e.category) + " · " + esc(e.mode)} · ${esc(timeLabel(e.ts))}${e.series_id && !locked && sr && sr.active ? " · repeats monthly" : ""}${queue.some((q) => q.id === e.id) ? " · waiting to sync" : ""}</small></span></span>
+          <span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span><span style="display:inline-flex;align-items:center;gap:6px">${esc(e.note || e.category)}${e.series_id && !locked ? `<span style="color:var(--accent-text);display:inline-flex">${REPEAT_ICON}</span>` : ""}</span><small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${isInc(e) ? "Income · " + esc(e.category) : esc(e.category) + " · " + esc(e.mode)} · ${esc(timeLabel(e))}${e.series_id && !locked && sr && sr.active ? " · repeats monthly" : ""}${queue.some((q) => q.id === e.id) ? " · waiting to sync" : ""}</small></span></span>
           <span style="display:flex;align-items:center;gap:6px;font-weight:600${isInc(e) ? ";color:var(--ok)" : ""}">${!mine ? LOCK_ICON("View only") : locked ? LOCK_ICON("Past month — locked") : ""}${isInc(e) ? "+" : ""}${inr(e.amount)}</span></${tag}>`; }).join("")
-      : `<p class="muted" style="font-size:14px">Nothing logged ${isNow ? "yet this month" : "this month"}.</p>`}
+      : `<p class="muted" style="font-size:14px">${F ? "No " + esc(F) + " entries" : "Nothing logged"} ${isNow ? "yet this month" : "this month"}.</p>`}
     </div></div>`;
+}
+const FILTER_CHEV = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
+function filterBtn(F) {
+  return `<button data-act="openCatFilter" aria-label="Show category: ${esc(F || "All categories")}" style="height:34px;padding:0 12px;border-radius:17px;border:1px solid ${F ? "var(--accent)" : "var(--line)"};background:${F ? "var(--chip-on)" : "transparent"};color:var(--text);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;max-width:60%;white-space:nowrap;overflow:hidden">
+    <span style="overflow:hidden;text-overflow:ellipsis">${esc(F || "All categories")}</span>${FILTER_CHEV}</button>`;
+}
+// the "Spent so far" card when one category is picked
+function filteredCard(F, L, isNow) {
+  const list = spends(L).filter((e) => e.category === F), s = sum(list), all = sum(spends(L));
+  const b = budgetOf(cats.find((c) => c.name === F) || {}), pct = b ? Math.min(100, Math.round(s / b * 100)) : 0;
+  const share = all ? Math.round(s / all * 100) : 0;
+  return `<div class="card">
+      <div class="row"><span class="muted" style="font-size:13px">${esc(F)} ${isNow ? "this month" : "that month"}</span>${filterBtn(F)}</div>
+      <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big" style="font-size:40px">${inr(s)}</span>
+        ${b ? `<span class="muted" style="font-size:14px">of ${inr(b)}</span>` : ""}</div>
+      ${b ? `<div class="bar" aria-hidden="true"><div style="width:${pct}%;background:${s > b ? "var(--over)" : "var(--accent)"}"></div></div>` : ""}
+      <span class="dim" style="font-size:13px">${share}% of all spending · ${list.length} entr${list.length === 1 ? "y" : "ies"}${b && s > b ? ` · <span style="color:var(--over)">${inr(s - b)} over budget</span>` : ""}</span>
+      <button data-act="clearCatFilter" style="align-self:flex-start;background:none;border:none;padding:4px 0;color:var(--accent-text);font-size:13px;font-weight:600">✕ Clear filter</button>
+    </div>`;
 }
 
 function addView(a = state.add, editing = false) {
@@ -486,6 +508,19 @@ function addView(a = state.add, editing = false) {
 
 function sheetView() {
   const sh = state.sheet, a = form();
+  if (sh.type === "catFilter") {
+    const t = totals(spends(viewList(state.expenses))), F = state.catFilter;
+    const names = cats.map((c) => c.name); Object.keys(t).forEach((n) => { if (!names.includes(n)) names.push(n); });
+    const row = (label, val, amt, on) => `<button class="opt ${on ? "on" : ""}" data-act="setCatFilter" data-name="${esc(val)}" aria-pressed="${on}" style="flex-direction:row;justify-content:space-between;align-items:center;padding:12px 14px">
+        <span class="t" style="font-weight:${on ? 600 : 500}">${esc(label)}</span><span class="dim" style="font-size:14px">${inr(amt)}</span></button>`;
+    return `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="Show category">
+      <span class="grab" aria-hidden="true"></span>
+      <span class="big" style="font-size:22px">Show category</span>
+      ${row("All categories", "", Object.values(t).reduce((x, y) => x + y, 0), !F)}
+      ${names.map((n) => row(n, n, t[n] || 0, F === n)).join("")}
+      <span class="muted" style="font-size:12px">Amounts are what's been spent in the month on screen${state.who === "home" ? " (both of you)" : ""}.</span>
+    </div></div>`;
+  }
   if (sh.type === "repeat") {
     const base = new Date((a.date || todayStr()) + "T12:00");
     const pick = (months) => { const d = new Date(base); d.setMonth(d.getMonth() + months); return dateStr(d); };
@@ -651,6 +686,9 @@ async function saveCatsList(list, msg, kind = "expense") {
 async function onAction(btn) {
   const act = btn.dataset.act, a = form();
   if (act === "pick") { state.pick = btn.dataset.id; const p = $("#sPin").value; render(); $("#sPin").value = p; $("#sPin").focus(); return; }
+  if (act === "openCatFilter") { state.sheet = { type: "catFilter" }; return render(); }
+  if (act === "setCatFilter") { state.catFilter = btn.dataset.name || null; state.sheet = null; return render(); }
+  if (act === "clearCatFilter") { state.catFilter = null; return render(); }
   if (act === "who") { state.who = btn.dataset.who; state.whoTouched = true; return render(); }
   if (act === "connect") {
     const apiUrl = LS.get("em.api", SERVER), pin = $("#sPin").value.trim();
@@ -731,7 +769,8 @@ async function onAction(btn) {
       when = a.date === a.origDate ? o : new Date(y, m - 1, d, o.getHours(), o.getMinutes());
     } else when = a.date === todayStr() ? now : new Date(y, m - 1, d, 12, 0);
     const inc = a.kind === "income";
-    const e = { id: state.edit ? a.id : crypto.randomUUID(), ts: when.getTime(), amount, category: a.cat, mode: inc ? "" : a.mode, note: a.note.trim(), kind: a.kind, owner: me() };
+    const e = { id: state.edit ? a.id : crypto.randomUUID(), ts: when.getTime(), amount, category: a.cat, mode: inc ? "" : a.mode, note: a.note.trim(), kind: a.kind, owner: me(), saved: Date.now() };
+    e.updated_at = e.saved;   // shown straight away; the server keeps its own copy
     // repeating: tell the server to start, stop or change the monthly repeat
     const wasRepeating = !!(state.edit && a.seriesId && a.seriesActive);
     if (a.repeat && (!wasRepeating || a.untilChanged)) { e.repeat = true; e.until = a.until || null; }

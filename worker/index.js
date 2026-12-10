@@ -58,6 +58,8 @@ export class Store extends DurableObject {
     const cols = this.sql.exec(`PRAGMA table_info(expenses)`).toArray().map((c) => c.name);
     if (!cols.includes("series_id")) this.sql.exec(`ALTER TABLE expenses ADD COLUMN series_id TEXT`);
     if (!cols.includes("month_key")) this.sql.exec(`ALTER TABLE expenses ADD COLUMN month_key TEXT`);
+    // v6: when each entry was last saved (added or edited). Older entries have none.
+    if (!cols.includes("updated_at")) this.sql.exec(`ALTER TABLE expenses ADD COLUMN updated_at INTEGER`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS series (id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL,
       amount INTEGER NOT NULL, category TEXT NOT NULL, mode TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
       day INTEGER NOT NULL, start_ts INTEGER NOT NULL, until_ts INTEGER, active INTEGER NOT NULL DEFAULT 1,
@@ -118,7 +120,7 @@ export class Store extends DurableObject {
   }
 
   listExpenses(from, to) {
-    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key FROM expenses
+    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at FROM expenses
       WHERE ts >= ? AND ts < ? ORDER BY ts DESC`, from, to).toArray();
   }
   // Display names: each person can rename themselves in Settings.
@@ -157,10 +159,10 @@ export class Store extends DurableObject {
     if (old && old.series_id && old.month_key < ymOf(Date.now())) return "locked";
     let sid = old ? old.series_id : null;
     // Same id twice (an offline retry or an edit) just overwrites, so nothing is doubled.
-    this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET ts = excluded.ts, amount = excluded.amount, category = excluded.category,
-      mode = excluded.mode, note = excluded.note, kind = excluded.kind, month_key = excluded.month_key`,
-      e.id, e.ts, e.amount, e.category, e.mode, e.note, e.kind, owner, sid, sid ? ymOf(e.ts) : null);
+      mode = excluded.mode, note = excluded.note, kind = excluded.kind, month_key = excluded.month_key, updated_at = excluded.updated_at`,
+      e.id, e.ts, e.amount, e.category, e.mode, e.note, e.kind, owner, sid, sid ? ymOf(e.ts) : null, e.saved);
     if (repeat === true && !sid) {
       sid = "s" + e.id.replace(/-/g, "").slice(0, 20);
       this.sql.exec(`INSERT OR REPLACE INTO series (id, owner, kind, amount, category, mode, note, day, start_ts, until_ts, active, skips)
@@ -209,8 +211,8 @@ export class Store extends DurableObject {
         if (ts > s.start_ts && ts <= now && !skips.includes(ym)) {
           const exists = this.sql.exec(`SELECT 1 FROM expenses WHERE series_id = ? AND month_key = ?`, s.id, ym).toArray().length;
           if (!exists) {
-            this.sql.exec(`INSERT OR IGNORE INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.id + "-" + ym, ts, s.amount, s.category, s.mode, s.note, s.kind, s.owner, s.id, ym);
+            this.sql.exec(`INSERT OR IGNORE INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.id + "-" + ym, ts, s.amount, s.category, s.mode, s.note, s.kind, s.owner, s.id, ym, ts);
             added++;
           }
         }
@@ -220,7 +222,7 @@ export class Store extends DurableObject {
     return added;
   }
   allExpenses() {
-    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key FROM expenses ORDER BY ts`).toArray();
+    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at FROM expenses ORDER BY ts`).toArray();
   }
 }
 
@@ -264,7 +266,10 @@ function validExpense(body) {
   if (!id || !category || mode === null) return null;
   if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null;
   if (!Number.isFinite(ts) || ts < 946684800000 || ts > Date.now() + 366 * 864e5) return null;
-  return { id, ts, amount, category, mode, note: cleanText(body.note, 120), kind };
+  // saved = when the person tapped Save (sent by the app, so an offline entry keeps its real time)
+  const now = Date.now(), sv = Math.round(Number(body.saved));
+  const saved = Number.isFinite(sv) && sv > now - 400 * 864e5 && sv <= now + 5 * 60e3 ? Math.min(sv, now) : now;
+  return { id, ts, amount, category, mode, note: cleanText(body.note, 120), kind, saved };
 }
 function validCategories(list) {
   if (!Array.isArray(list) || list.length === 0 || list.length > 50) return null;
