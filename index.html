@@ -38,7 +38,7 @@
      the missing 59pt is the band under the tab bar. Size to the full screen instead. */
   html.newbar, html.newbar body { height:100vh; height:100lvh; }
   body.newbar nav { padding-top:6px; padding-bottom:max(env(safe-area-inset-bottom), 22px); }
-  body.newbar .key { height:38px; }
+  body.newbar .key { height:48px; }
   #app { flex:1 1 auto; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; }
   button, input { font-family:inherit; font-size:inherit; color:inherit; }
   button { cursor:pointer; }
@@ -66,7 +66,9 @@
   .mode { white-space:nowrap; padding:0 6px; height:36px; border-radius:20px; border:1px solid var(--line); background:transparent; font-size:13px; font-weight:500; }
   .mode.on { background:var(--line); border-color:var(--muted); }
   .keys { display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; }
-  .key { height:40px; border-radius:14px; border:none; background:var(--card); font-size:24px; font-weight:500; }
+  .key { height:50px; border-radius:14px; border:none; background:var(--card); font-size:26px; font-weight:500; }
+  .primary.savebtn { height:66px; border-radius:33px; font-size:20px; }
+  @media (max-height: 860px) { .key, body.newbar .key { height:40px; font-size:24px; } .primary.savebtn { height:56px; border-radius:28px; font-size:17px; } }
   .key:active { background:var(--line); }
   .entry { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--soft); width:100%; background:none; border-left:none; border-right:none; border-top:none; text-align:left; }
   .entry small { display:block; font-size:12px; color:var(--muted); margin-top:2px; }
@@ -134,7 +136,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.9";
+const APP_VERSION = "4.0";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -519,8 +521,8 @@ function addView(a = state.add, editing = false) {
     : `<label class="f">Note (optional)<input id="aNote" class="field" maxlength="120" placeholder="${inc ? "e.g. November salary" : "e.g. lunch with team"}" value="${esc(a.note)}"></label>`}
     <div class="keys">${["1","2","3","4","5","6","7","8","9","00","0","del"].map((k) =>
       `<button class="key" data-act="key" data-k="${k}" aria-label="${k === "del" ? "Delete digit" : k}">${k === "del" ? "⌫" : k}</button>`).join("")}</div>
-    ${editing ? `<div style="display:flex;gap:10px"><button class="primary" data-act="delete" data-id="${esc(a.id)}" style="width:auto;padding:0 22px;background:transparent;border:1px solid var(--over);color:var(--over);font-size:16px">Delete</button>
-      <button class="primary" data-act="save" style="flex:1">Save changes</button></div>` : `<button class="primary" data-act="save">${inc ? "Save income" : "Save"}</button>`}</div>`;
+    ${editing ? `<div style="display:flex;gap:10px"><button class="primary savebtn" data-act="delete" data-id="${esc(a.id)}" style="width:auto;padding:0 22px;background:transparent;border:1px solid var(--over);color:var(--over);font-size:16px">Delete</button>
+      <button class="primary savebtn" data-act="save" style="flex:1">Save changes</button></div>` : `<button class="primary savebtn" data-act="save">${inc ? "Save income" : "Save"}</button>`}</div>`;
 }
 
 function sheetView() {
