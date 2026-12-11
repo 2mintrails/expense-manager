@@ -32,7 +32,7 @@
      tab bar sits under it. This avoids iPhone's bug where a fixed bar drifts mid-screen. */
   html, body { height:100%; overflow:hidden; }
   body { display:flex; flex-direction:column; height:100vh; height:100dvh; padding-top:env(safe-area-inset-top); box-sizing:border-box; }
-  /* "Try new bottom bar" (Settings, per phone): pin the app to the screen edges and keep only
+  /* Bottom bar (always on since v4.1): pin the app to the screen edges and keep only
      iPhone's own home-line space under the tab bar. */
   /* On this iPhone the app is told the screen is 873pt tall while it's really 932 (100vh);
      the missing 59pt is the band under the tab bar. Size to the full screen instead. */
@@ -136,7 +136,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "4.0";
+const APP_VERSION = "4.1";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -675,13 +675,6 @@ function settingsView() {
     <div class="who" role="group" aria-label="Theme">${[["dark", "Dark"], ["light", "Light"], ["auto", "Match phone"]].map(([v, l]) =>
       `<button data-act="theme" data-v="${v}" class="${themePref === v ? "on" : ""}" aria-pressed="${themePref === v}">${l}</button>`).join("")}</div>
     <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Saved to your profile, so it follows you to any phone you sign in on.</p>
-    <span class="eyebrow" style="margin-top:12px">Try new bottom bar</span>
-    <button class="ghost" data-act="toggleBar" aria-pressed="${newBar}" style="display:flex;align-items:center;justify-content:space-between;height:auto;min-height:52px;padding:10px 14px;text-align:left">
-      <span style="display:flex;flex-direction:column;gap:2px"><span style="font-size:15px;font-weight:600">Less space under the tab bar</span>
-        <span class="muted" style="font-size:13px">Only on this phone. Turn off any time.</span></span>
-      <span style="min-width:52px;height:30px;border-radius:15px;background:${newBar ? "var(--ok)" : "var(--line)"};position:relative;flex-shrink:0" aria-hidden="true"><span style="position:absolute;top:3px;${newBar ? "right" : "left"}:3px;width:24px;height:24px;border-radius:12px;background:#ECEEF1"></span></span>
-    </button>
-    ${newBar ? `<p style="margin:0;font-size:12px;color:var(--dim);font-family:ui-monospace,monospace;line-height:1.5">${screenInfo()}</p>` : ""}
     <span class="eyebrow" style="margin-top:12px">Backup</span>
     <button class="ghost" data-act="export">Download all entries (CSV)</button>
     <span class="eyebrow" style="margin-top:12px">This device</span>
@@ -862,7 +855,7 @@ async function onAction(btn) {
     catch (e) { toast("Saved on this phone — will sync when online"); }
     return;
   }
-  if (act === "toggleBar") { newBar = !newBar; LS.set("em.newbar", newBar); applyBar(); toast(newBar ? "New bottom bar on" : "Back to the old bottom bar"); return render(); }
+
   if (act === "openStart") { state.pickStart = true; return render(); }
   if (act === "saveStart") {
     const d = Number(btn.dataset.day);
@@ -942,17 +935,10 @@ function setThemeFromServer() {
 }
 applyTheme();
 
-// ---------------- new bottom bar (trial switch) ----------------
-// Screen measurements shown under the switch, to pin down the bottom gap on iPhone.
-function screenInfo() {
-  const probe = (css) => { const d = document.createElement("div"); d.style.cssText = "position:fixed;top:0;left:0;width:1px;visibility:hidden;" + css; document.body.appendChild(d); const r = d.getBoundingClientRect(), cs = getComputedStyle(d); d.remove(); return { h: Math.round(r.height), pt: cs.paddingTop, pb: cs.paddingBottom }; };
-  const safe = probe("padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)");
-  const vh = probe("height:100vh").h, dvh = probe("height:100dvh").h, lvh = probe("height:100lvh").h, full = probe("bottom:0").h;
-  const b = document.body.getBoundingClientRect(), n = document.querySelector("nav").getBoundingClientRect();
-  const vv = window.visualViewport ? Math.round(window.visualViewport.height) : "-";
-  return `screen ${screen.height} · inner ${innerHeight} · client ${document.documentElement.clientHeight} · vv ${vv}<br>vh ${vh} · dvh ${dvh} · lvh ${lvh} · fixed ${full}<br>safe ${safe.pt}/${safe.pb} · body ${Math.round(b.top)}–${Math.round(b.bottom)} · nav ${Math.round(n.top)}–${Math.round(n.bottom)}`;
-}
-let newBar = LS.get("em.newbar", false);
+// ---------------- bottom bar ----------------
+// Fills the full iPhone screen so the tab bar sits at the very bottom (was a trial switch until v4.1).
+const newBar = true;
+try { localStorage.removeItem("em.newbar"); } catch (e) {}
 function applyBar() { document.body.classList.toggle("newbar", !!newBar); document.documentElement.classList.toggle("newbar", !!newBar); }
 // iPhone scrolls the whole screen up for the keyboard; with the new bar on, put it back when typing ends.
 document.addEventListener("focusout", (e) => { if (newBar && e.target.matches && e.target.matches("input, textarea")) setTimeout(() => window.scrollTo(0, 0), 100); });
