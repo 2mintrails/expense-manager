@@ -134,7 +134,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "3.8";
+const APP_VERSION = "3.9";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -479,6 +479,25 @@ function filteredCard(F, L, isNow) {
     </div>`;
 }
 
+// Add page: with more than 7 categories, show the 7 you use most plus a More button (keeps it to 2 rows,
+// so Save stays above the bottom bar). Most-used = your own entries in the month on screen and the one before.
+function topCats(list) {
+  const n = {};
+  state.expenses.concat(state.prev).forEach((e) => { if (ownerOf(e) === me() && !isInc(e)) n[e.category] = (n[e.category] || 0) + 1; });
+  const idx = (name) => list.findIndex((c) => c.name === name);
+  const top = new Set(list.map((c) => c.name).sort((x, y) => (n[y] || 0) - (n[x] || 0) || idx(x) - idx(y)).slice(0, 7));
+  return list.filter((c) => top.has(c.name));          // shown in Settings order, so buttons don't jump around
+}
+const MORE_CHEV = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" style="flex-shrink:0"><path d="M6 9l6 6 6-6"/></svg>`;
+function chipsFor(list, a) {
+  const chip = (c) => `<button class="chip ${c.name === a.cat ? "on" : ""}" data-act="cat" data-name="${esc(c.name)}">${esc(c.name)}</button>`;
+  const newBtn = `<button class="chip new" data-act="newCat" aria-label="Add a new category">+ New</button>`;
+  if (a.kind === "income" || list.length <= 7) return list.map(chip).join("") + newBtn;
+  const top = topCats(list), picked = a.cat && !top.some((c) => c.name === a.cat) ? a.cat : null;
+  return top.map(chip).join("") + `<button class="chip ${picked ? "on" : ""}" data-act="openMore" aria-label="${picked ? esc(picked) + ", more categories" : "More categories"}" style="display:inline-flex;align-items:center;justify-content:center;gap:4px;font-weight:600">
+    <span style="overflow:hidden;text-overflow:ellipsis">${esc(picked || "More")}</span>${MORE_CHEV}</button>`;
+}
+
 function addView(a = state.add, editing = false) {
   const inc = a.kind === "income", list = catsFor(a.kind);
   if (!a.cat || (!list.some((c) => c.name === a.cat) && !editing)) a.cat = list[0] ? list[0].name : null;
@@ -492,9 +511,7 @@ function addView(a = state.add, editing = false) {
       <span style="font-size:14px;color:var(--accent-text);font-weight:600;text-align:center;padding:0 64px">${esc(a.cat || "Pick a category")} · ${inc ? "income" : esc(a.mode)}${a.repeat ? ` · <span data-act="repeatEdit" style="text-decoration:underline dotted;text-underline-offset:3px">↻ ${a.until ? "till " + esc(new Date(a.until).toLocaleDateString("en-IN", { month: "short", year: "numeric" })) : "monthly"}</span>` : ""}</span>
       <button class="switchbtn" data-act="repeatTick" role="switch" aria-checked="${!!a.repeat}" aria-label="Repeat every month">
         <span class="sw ${a.repeat ? "on" : ""}" aria-hidden="true"><span></span></span><span class="swl">Repeat</span></button></div>
-    <div class="chips">
-      ${list.map((c) => `<button class="chip ${c.name === a.cat ? "on" : ""}" data-act="cat" data-name="${esc(c.name)}">${esc(c.name)}</button>`).join("")}
-      <button class="chip new" data-act="newCat" aria-label="Add a new category">+ New</button></div>
+    <div class="chips">${chipsFor(list, a)}</div>
     ${inc ? "" : `<div class="modes" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${MODES.map((m) => `<button class="mode ${m === a.mode ? "on" : ""}" data-act="mode" data-mode="${m}">${m}</button>`).join("")}</div>`}
     ${a.adding ? `<div style="display:flex;flex-direction:column;gap:6px"><label for="aNew" style="font-size:12px;color:var(--muted)">New category name</label>
       <div style="display:flex;gap:8px"><input id="aNew" class="field" maxlength="40" placeholder="${inc ? "e.g. Bonus, Rent received" : "e.g. Kids, Pets, Gifts"}" value="${esc(a.draft)}" style="border-color:var(--accent)">
@@ -508,6 +525,16 @@ function addView(a = state.add, editing = false) {
 
 function sheetView() {
   const sh = state.sheet, a = form();
+  if (sh.type === "more") {
+    const list = catsFor(a.kind), top = new Set(topCats(list).map((c) => c.name)), rest = list.filter((c) => !top.has(c.name));
+    return `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="More categories">
+      <span class="grab" aria-hidden="true"></span>
+      <span class="big" style="font-size:22px">More categories</span>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">
+        ${rest.map((c) => `<button class="opt ${c.name === a.cat ? "on" : ""}" data-act="pickMore" data-name="${esc(c.name)}" style="padding:13px 14px"><span class="t" style="font-weight:${c.name === a.cat ? 600 : 500}">${esc(c.name)}</span></button>`).join("")}
+        <button class="opt" data-act="moreNew" style="padding:13px 14px;border-style:dashed;background:transparent"><span class="t" style="font-weight:500;color:var(--dim)">+ New category</span></button></div>
+    </div></div>`;
+  }
   if (sh.type === "catFilter") {
     const t = totals(spends(viewList(state.expenses))), F = state.catFilter;
     const names = cats.map((c) => c.name); Object.keys(t).forEach((n) => { if (!names.includes(n)) names.push(n); });
@@ -686,6 +713,9 @@ async function saveCatsList(list, msg, kind = "expense") {
 async function onAction(btn) {
   const act = btn.dataset.act, a = form();
   if (act === "pick") { state.pick = btn.dataset.id; const p = $("#sPin").value; render(); $("#sPin").value = p; $("#sPin").focus(); return; }
+  if (act === "openMore") { keepAddInputs(); state.sheet = { type: "more" }; return render(); }
+  if (act === "pickMore") { form().cat = btn.dataset.name; state.sheet = null; return render(); }
+  if (act === "moreNew") { const a = form(); state.sheet = null; a.adding = true; a.draft = ""; render(); const i = $("#aNew"); if (i) i.focus(); return; }
   if (act === "openCatFilter") { state.sheet = { type: "catFilter" }; return render(); }
   if (act === "setCatFilter") { state.catFilter = btn.dataset.name || null; state.sheet = null; return render(); }
   if (act === "clearCatFilter") { state.catFilter = null; return render(); }
