@@ -264,17 +264,41 @@ export class Store extends DurableObject {
     for (const c of this.sql.exec(`SELECT id FROM cards WHERE owner = ?`, owner).toArray())
       if (!keep.includes(c.id)) {
         this.sql.exec(`UPDATE cards SET active = 0 WHERE id = ?`, c.id);
+        for (const b of this.sql.exec(`SELECT id FROM bills WHERE card_id = ? AND start = 1`, c.id).toArray())
+          this.sql.exec(`DELETE FROM expenses WHERE id = ?`, "adj-" + b.id);
         this.sql.exec(`DELETE FROM bills WHERE card_id = ? AND start = 1`, c.id);   // its starting point goes too
       }
     return this.listCards();
   }
-  // One-time starting point: what the card owes right now. Spends before now aren't billed again.
-  setCardStart(owner, cardId, amount) {
-    if (!this.card(cardId, owner)) return "forbidden";
+  // Card spends this person logged from a date that aren't on another card (for a starting bill that covers them).
+  startPreview(owner, cardId, fromTs) {
+    const r = this.sql.exec(`SELECT SUM(amount) AS v, COUNT(*) AS n FROM expenses WHERE owner = ? AND kind = 'expense' AND mode = 'Credit card'
+      AND ts >= ? AND ts <= ? AND (card_id IS NULL OR card_id = ?)`, owner, fromTs, Date.now(), cardId).toArray()[0] || {};
+    return { spends: r.v || 0, count: r.n || 0 };
+  }
+  // Starting point: what the card owes right now. Spends before now aren't billed again.
+  // covers: the amount is a bill for the card spends already logged from fromTs, so they're linked to the card
+  // and the difference (cashback −, charges +) is kept as a card adjustment, like a real bill.
+  // Can be changed until the card's first real bill.
+  setCardStart(owner, cardId, amount, covers, fromTs) {
+    const c = this.card(cardId, owner);
+    if (!c) return "forbidden";
+    if (this.sql.exec(`SELECT 1 FROM bills WHERE card_id = ? AND start = 0`, cardId).toArray().length) return "locked";
+    for (const b of this.sql.exec(`SELECT id FROM bills WHERE card_id = ? AND start = 1`, cardId).toArray())
+      this.sql.exec(`DELETE FROM expenses WHERE id = ?`, "adj-" + b.id);
     this.sql.exec(`DELETE FROM bills WHERE card_id = ? AND start = 1`, cardId);
-    const now = Date.now();
-    this.sql.exec(`INSERT INTO bills (id, owner, card_id, stmt_ts, amount, spends, start, created) VALUES (?, ?, ?, ?, ?, 0, 1, ?)`,
-      "b" + crypto.randomUUID().replace(/-/g, "").slice(0, 12), owner, cardId, now, amount, now);
+    const now = Date.now(), id = "b" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+    let spends = 0;
+    if (covers) {
+      spends = this.startPreview(owner, cardId, fromTs).spends;
+      this.sql.exec(`UPDATE expenses SET card_id = ? WHERE owner = ? AND kind = 'expense' AND mode = 'Credit card'
+        AND ts >= ? AND ts <= ? AND card_id IS NULL`, cardId, owner, fromTs, now);
+    }
+    this.sql.exec(`INSERT INTO bills (id, owner, card_id, stmt_ts, amount, spends, start, created) VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+      id, owner, cardId, now, amount, spends, now);
+    if (covers && amount !== spends)
+      this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, updated_at, card_id) VALUES (?, ?, ?, 'Card adjustment', 'Credit card', ?, 'cardadj', ?, ?, ?)`,
+        "adj-" + id, now, amount - spends, c.name, owner, now, cardId);
     return "ok";
   }
   // A statement came: the card spends since the last one are billed at the amount the bank asked for.
@@ -486,6 +510,13 @@ export default {
         if (!list) return json({ error: "bad cards" }, 400, headers);
         return json(await store.saveCards(user.id, list), 200, headers);
       }
+      const spv = path.match(/^\/api\/cards\/(c[a-f0-9]{12})\/startpreview$/);
+      if (spv && request.method === "GET") {
+        const from = Math.round(Number(url.searchParams.get("from")));
+        if (!Number.isFinite(from)) return json({ error: "bad date" }, 400, headers);
+        if (!(await store.card(spv[1], user.id))) return json({ error: "view only" }, 403, headers);
+        return json(await store.startPreview(user.id, spv[1], from), 200, headers);
+      }
       const sp = path.match(/^\/api\/cards\/(c[a-f0-9]{12})\/spends$/);
       if (sp && request.method === "GET") {
         const to = Math.round(Number(url.searchParams.get("to")));
@@ -499,8 +530,10 @@ export default {
         const amountOk = Number.isFinite(amount) && amount >= 0 && amount <= 100000000;
         if (cm[2] === "start" && request.method === "POST") {
           if (!amountOk) return json({ error: "bad amount" }, 400, headers);
-          const r = await store.setCardStart(user.id, cm[1], amount);
+          const from = Math.round(Number(body.from));
+          const r = await store.setCardStart(user.id, cm[1], amount, body.covers === true && Number.isFinite(from), from);
           if (r === "forbidden") return json({ error: "view only" }, 403, headers);
+          if (r === "locked") return json({ error: "locked", message: "This card already has a bill, so its starting point can't change." }, 403, headers);
           return json(await store.listCards(), 200, headers);
         }
         if (cm[2] === "bill" && request.method === "POST") {
