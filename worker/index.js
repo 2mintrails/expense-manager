@@ -5,7 +5,8 @@ import { DurableObject } from "cloudflare:workers";
 
 const DEFAULT_CATEGORIES = ["Travel", "Rent", "Food", "Groceries", "Domestic Help", "Bills", "Shopping", "Health"];
 const DEFAULT_INCOME = ["Salary", "Freelance", "Interest", "Other"];
-const KINDS = ["expense", "income"];
+const KINDS = ["expense", "income", "cardpay"];   // cardpay = paying a credit card bill (leaves the bank, isn't spending)
+const PAY_MODES = ["UPI", "Debit card", "Auto-debit"];
 const MODES = ["UPI", "Credit card", "Debit card", "Cash", "Auto-debit"];
 // The two people in the house. Each has their own PIN (a Cloudflare secret).
 const USERS = [
@@ -60,10 +61,19 @@ export class Store extends DurableObject {
     if (!cols.includes("month_key")) this.sql.exec(`ALTER TABLE expenses ADD COLUMN month_key TEXT`);
     // v6: when each entry was last saved (added or edited). Older entries have none.
     if (!cols.includes("updated_at")) this.sql.exec(`ALTER TABLE expenses ADD COLUMN updated_at INTEGER`);
+    // v7: credit cards. A card spend or bill payment says which card; bills hold each statement's final amount.
+    if (!cols.includes("card_id")) this.sql.exec(`ALTER TABLE expenses ADD COLUMN card_id TEXT`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS cards (id TEXT PRIMARY KEY, owner TEXT NOT NULL, name TEXT NOT NULL,
+      stmt_day INTEGER NOT NULL, pos INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1)`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS bills (id TEXT PRIMARY KEY, owner TEXT NOT NULL, card_id TEXT NOT NULL,
+      stmt_ts INTEGER NOT NULL, amount INTEGER NOT NULL, spends INTEGER NOT NULL DEFAULT 0, start INTEGER NOT NULL DEFAULT 0,
+      created INTEGER NOT NULL)`);
     this.sql.exec(`CREATE TABLE IF NOT EXISTS series (id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL,
       amount INTEGER NOT NULL, category TEXT NOT NULL, mode TEXT NOT NULL, note TEXT NOT NULL DEFAULT '',
       day INTEGER NOT NULL, start_ts INTEGER NOT NULL, until_ts INTEGER, active INTEGER NOT NULL DEFAULT 1,
       skips TEXT NOT NULL DEFAULT '[]')`);
+    const scols = this.sql.exec(`PRAGMA table_info(series)`).toArray().map((c) => c.name);
+    if (!scols.includes("card_id")) this.sql.exec(`ALTER TABLE series ADD COLUMN card_id TEXT`);
     if (this.meta("v4", "") !== "done") {
       // the budgets set so far were Shivam's
       this.sql.exec(`INSERT OR IGNORE INTO budgets (owner, kind, name, amount)
@@ -120,7 +130,7 @@ export class Store extends DurableObject {
   }
 
   listExpenses(from, to) {
-    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at FROM expenses
+    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at, card_id FROM expenses
       WHERE ts >= ? AND ts < ? ORDER BY ts DESC`, from, to).toArray();
   }
   // Display names: each person can rename themselves in Settings.
@@ -156,21 +166,25 @@ export class Store extends DurableObject {
   addExpense(e, owner, repeat, until) {
     const old = this.row(e.id);
     if (old && old.owner !== owner) return "forbidden";
+    if (e.card_id && !this.card(e.card_id, owner)) return "badcard";
+    if (e.kind === "cardpay" && !e.card_id) return "badcard";
+    if (old && old.kind === "cardadj") return "forbidden";
     if (old && old.series_id && old.month_key < ymOf(Date.now())) return "locked";
     let sid = old ? old.series_id : null;
     // Same id twice (an offline retry or an edit) just overwrites, so nothing is doubled.
-    this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at, card_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET ts = excluded.ts, amount = excluded.amount, category = excluded.category,
-      mode = excluded.mode, note = excluded.note, kind = excluded.kind, month_key = excluded.month_key, updated_at = excluded.updated_at`,
-      e.id, e.ts, e.amount, e.category, e.mode, e.note, e.kind, owner, sid, sid ? ymOf(e.ts) : null, e.saved);
+      mode = excluded.mode, note = excluded.note, kind = excluded.kind, month_key = excluded.month_key, updated_at = excluded.updated_at, card_id = excluded.card_id`,
+      e.id, e.ts, e.amount, e.category, e.mode, e.note, e.kind, owner, sid, sid ? ymOf(e.ts) : null, e.saved, e.card_id);
     if (repeat === true && !sid) {
       sid = "s" + e.id.replace(/-/g, "").slice(0, 20);
       this.sql.exec(`INSERT OR REPLACE INTO series (id, owner, kind, amount, category, mode, note, day, start_ts, until_ts, active, skips)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '[]')`, sid, owner, e.kind, e.amount, e.category, e.mode, e.note, istParts(e.ts).d, e.ts, until || null);
+      this.sql.exec(`UPDATE series SET card_id = ? WHERE id = ?`, e.card_id, sid);
       this.sql.exec(`UPDATE expenses SET series_id = ?, month_key = ? WHERE id = ?`, sid, ymOf(e.ts), e.id);
     } else if (sid) {
       // editing this month's copy updates what future months will add
-      this.sql.exec(`UPDATE series SET amount = ?, category = ?, mode = ?, note = ?, kind = ? WHERE id = ?`, e.amount, e.category, e.mode, e.note, e.kind, sid);
+      this.sql.exec(`UPDATE series SET amount = ?, category = ?, mode = ?, note = ?, kind = ?, card_id = ? WHERE id = ?`, e.amount, e.category, e.mode, e.note, e.kind, e.card_id, sid);
       if (repeat === false) this.sql.exec(`UPDATE series SET active = 0 WHERE id = ?`, sid);
       if (repeat === true && until !== undefined) this.sql.exec(`UPDATE series SET until_ts = ?, active = 1 WHERE id = ?`, until || null, sid);
     }
@@ -182,6 +196,7 @@ export class Store extends DurableObject {
     const old = this.row(id);
     if (!old) return "ok";
     if (old.owner !== owner) return "forbidden";
+    if (old.kind === "cardadj") return "forbidden";   // removed with its bill
     if (old.series_id && old.month_key < ymOf(Date.now())) return "locked";
     if (old.series_id && how === "stop") { this.sql.exec(`UPDATE series SET active = 0 WHERE id = ?`, old.series_id); return "ok"; }
     if (old.series_id && how === "delete") this.sql.exec(`UPDATE series SET active = 0 WHERE id = ?`, old.series_id);
@@ -211,8 +226,8 @@ export class Store extends DurableObject {
         if (ts > s.start_ts && ts <= now && !skips.includes(ym)) {
           const exists = this.sql.exec(`SELECT 1 FROM expenses WHERE series_id = ? AND month_key = ?`, s.id, ym).toArray().length;
           if (!exists) {
-            this.sql.exec(`INSERT OR IGNORE INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.id + "-" + ym, ts, s.amount, s.category, s.mode, s.note, s.kind, s.owner, s.id, ym, ts);
+            this.sql.exec(`INSERT OR IGNORE INTO expenses (id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at, card_id)
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, s.id + "-" + ym, ts, s.amount, s.category, s.mode, s.note, s.kind, s.owner, s.id, ym, ts, s.card_id || null);
             added++;
           }
         }
@@ -221,8 +236,79 @@ export class Store extends DurableObject {
     }
     return added;
   }
+  // ---- credit cards ----
+  card(id, owner) { return this.sql.exec(`SELECT * FROM cards WHERE id = ? AND owner = ?`, id, owner).toArray()[0] || null; }
+  // Every card with where it stands: spends since the last statement, and what's billed but not yet paid.
+  listCards() {
+    const one = (q, ...a) => (this.sql.exec(q, ...a).toArray()[0] || {}).v || 0;
+    return this.sql.exec(`SELECT * FROM cards ORDER BY owner, pos`).toArray().map((c) => {
+      const last = this.sql.exec(`SELECT * FROM bills WHERE card_id = ? ORDER BY stmt_ts DESC LIMIT 1`, c.id).toArray()[0] || null;
+      const lastStmt = last ? last.stmt_ts : 0;
+      const unbilled = one(`SELECT SUM(amount) AS v FROM expenses WHERE card_id = ? AND kind = 'expense' AND ts > ?`, c.id, lastStmt);
+      const billed = one(`SELECT SUM(amount) AS v FROM bills WHERE card_id = ?`, c.id);
+      const paid = one(`SELECT SUM(amount) AS v FROM expenses WHERE card_id = ? AND kind = 'cardpay'`, c.id);
+      const lastPay = this.sql.exec(`SELECT id, amount, ts FROM expenses WHERE card_id = ? AND kind = 'cardpay' ORDER BY ts DESC LIMIT 1`, c.id).toArray()[0] || null;
+      return { id: c.id, owner: c.owner, name: c.name, stmt_day: c.stmt_day, pos: c.pos, active: !!c.active,
+        unbilled, billed, paid, due: billed - paid, last_bill: last, last_pay: lastPay };
+    }).filter((c) => c.active || c.due > 0);
+  }
+  // Saves one person's list of cards. Cards left out are hidden (their history stays).
+  saveCards(owner, list) {
+    const keep = [];
+    list.forEach((c, i) => {
+      const id = c.id && this.card(c.id, owner) ? c.id : "c" + crypto.randomUUID().replace(/-/g, "").slice(0, 12);
+      this.sql.exec(`INSERT INTO cards (id, owner, name, stmt_day, pos, active) VALUES (?, ?, ?, ?, ?, 1)
+        ON CONFLICT(id) DO UPDATE SET name = excluded.name, stmt_day = excluded.stmt_day, pos = excluded.pos, active = 1`, id, owner, c.name, c.stmt_day, i);
+      keep.push(id);
+    });
+    for (const c of this.sql.exec(`SELECT id FROM cards WHERE owner = ?`, owner).toArray())
+      if (!keep.includes(c.id)) this.sql.exec(`UPDATE cards SET active = 0 WHERE id = ?`, c.id);
+    return this.listCards();
+  }
+  // One-time starting point: what the card owes right now. Spends before now aren't billed again.
+  setCardStart(owner, cardId, amount) {
+    if (!this.card(cardId, owner)) return "forbidden";
+    this.sql.exec(`DELETE FROM bills WHERE card_id = ? AND start = 1`, cardId);
+    const now = Date.now();
+    this.sql.exec(`INSERT INTO bills (id, owner, card_id, stmt_ts, amount, spends, start, created) VALUES (?, ?, ?, ?, ?, 0, 1, ?)`,
+      "b" + crypto.randomUUID().replace(/-/g, "").slice(0, 12), owner, cardId, now, amount, now);
+    return "ok";
+  }
+  // A statement came: the card spends since the last one are billed at the amount the bank asked for.
+  // The difference (cashback, refunds, interest, fees) is kept as a card adjustment, so Spent matches the bill.
+  addBill(owner, cardId, stmtTs, amount) {
+    const c = this.card(cardId, owner);
+    if (!c) return { r: "forbidden" };
+    const last = this.sql.exec(`SELECT stmt_ts FROM bills WHERE card_id = ? ORDER BY stmt_ts DESC LIMIT 1`, cardId).toArray()[0];
+    const lastStmt = last ? last.stmt_ts : 0;
+    if (stmtTs <= lastStmt) return { r: "early" };
+    const spends = (this.sql.exec(`SELECT SUM(amount) AS v FROM expenses WHERE card_id = ? AND kind = 'expense' AND ts > ? AND ts <= ?`, cardId, lastStmt, stmtTs).toArray()[0] || {}).v || 0;
+    const id = "b" + crypto.randomUUID().replace(/-/g, "").slice(0, 12), now = Date.now();
+    this.sql.exec(`INSERT INTO bills (id, owner, card_id, stmt_ts, amount, spends, start, created) VALUES (?, ?, ?, ?, ?, ?, 0, ?)`, id, owner, cardId, stmtTs, amount, spends, now);
+    if (amount !== spends)
+      this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, updated_at, card_id) VALUES (?, ?, ?, 'Card adjustment', 'Credit card', ?, 'cardadj', ?, ?, ?)`,
+        "adj-" + id, Math.min(stmtTs, now), amount - spends, c.name, owner, now, cardId);
+    return { r: "ok", spends };
+  }
+  // What a bill with this statement date would cover: card spends since the last statement, up to the date.
+  billPreview(cardId, stmtTs) {
+    const last = this.sql.exec(`SELECT stmt_ts FROM bills WHERE card_id = ? ORDER BY stmt_ts DESC LIMIT 1`, cardId).toArray()[0];
+    const from = last ? last.stmt_ts : 0;
+    const spends = (this.sql.exec(`SELECT SUM(amount) AS v FROM expenses WHERE card_id = ? AND kind = 'expense' AND ts > ? AND ts <= ?`, cardId, from, stmtTs).toArray()[0] || {}).v || 0;
+    const first = (this.sql.exec(`SELECT MIN(ts) AS v FROM expenses WHERE card_id = ? AND kind = 'expense' AND ts > ? AND ts <= ?`, cardId, from, stmtTs).toArray()[0] || {}).v || null;
+    return { spends, from, first };
+  }
+  // Undo the latest bill of a card (and its adjustment).
+  removeLastBill(owner, cardId) {
+    if (!this.card(cardId, owner)) return "forbidden";
+    const last = this.sql.exec(`SELECT id FROM bills WHERE card_id = ? ORDER BY stmt_ts DESC LIMIT 1`, cardId).toArray()[0];
+    if (!last) return "ok";
+    this.sql.exec(`DELETE FROM bills WHERE id = ?`, last.id);
+    this.sql.exec(`DELETE FROM expenses WHERE id = ?`, "adj-" + last.id);
+    return "ok";
+  }
   allExpenses() {
-    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at FROM expenses ORDER BY ts`).toArray();
+    return this.sql.exec(`SELECT id, ts, amount, category, mode, note, kind, owner, series_id, month_key, updated_at, card_id FROM expenses ORDER BY ts`).toArray();
   }
 }
 
@@ -262,14 +348,16 @@ function validExpense(body) {
   const category = cleanText(body.category, 40);
   const kind = KINDS.includes(body.kind) ? body.kind : "expense";
   const m = body.mode === "Card" ? "Debit card" : body.mode; // older app versions
-  const mode = kind === "income" ? "" : MODES.includes(m) ? m : null;
+  const mode = kind === "income" ? "" : kind === "cardpay" ? (PAY_MODES.includes(m) ? m : null) : MODES.includes(m) ? m : null;
+  // which card: only for a credit card spend or a bill payment
+  const card_id = (kind === "cardpay" || mode === "Credit card") && /^c[a-f0-9]{12}$/.test(String(body.card_id || "")) ? body.card_id : null;
   if (!id || !category || mode === null) return null;
   if (!Number.isFinite(amount) || amount <= 0 || amount > 100000000) return null;
   if (!Number.isFinite(ts) || ts < 946684800000 || ts > Date.now() + 366 * 864e5) return null;
   // saved = when the person tapped Save (sent by the app, so an offline entry keeps its real time)
   const now = Date.now(), sv = Math.round(Number(body.saved));
   const saved = Number.isFinite(sv) && sv > now - 400 * 864e5 && sv <= now + 5 * 60e3 ? Math.min(sv, now) : now;
-  return { id, ts, amount, category, mode, note: cleanText(body.note, 120), kind, saved };
+  return { id, ts, amount, category, mode, note: cleanText(body.note, 120), kind, saved, card_id };
 }
 function validCategories(list) {
   if (!Array.isArray(list) || list.length === 0 || list.length > 50) return null;
@@ -281,6 +369,17 @@ function validCategories(list) {
     if (!name || seen.has(name.toLowerCase()) || budget < 0 || budget > 100000000) return null;
     seen.add(name.toLowerCase());
     out.push({ name, budget });
+  }
+  return out;
+}
+function validCards(list) {
+  if (!Array.isArray(list) || list.length > 12) return null;
+  const out = [], seen = new Set();
+  for (const c of list) {
+    const name = cleanText(c && c.name, 30), day = Math.round(Number(c && c.stmt_day));
+    if (!name || seen.has(name.toLowerCase()) || !(day >= 1 && day <= 31)) return null;
+    seen.add(name.toLowerCase());
+    out.push({ id: /^c[a-f0-9]{12}$/.test(String(c.id || "")) ? c.id : null, name, stmt_day: day });
   }
   return out;
 }
@@ -360,10 +459,11 @@ export default {
         const body = await request.json();
         const e = validExpense(body);
         if (!e) return json({ error: "bad expense" }, 400, headers);
-        const repeat = body.repeat === true ? true : body.repeat === false ? false : undefined;
+        const repeat = e.kind === "cardpay" ? undefined : body.repeat === true ? true : body.repeat === false ? false : undefined;
         const until = body.until === null ? null : Number.isFinite(Number(body.until)) && body.until !== undefined ? Math.round(Number(body.until)) : undefined;
         const r = await store.addExpense(e, user.id, repeat, until);
         if (r === "forbidden") return json({ error: "view only", message: "That entry belongs to someone else." }, 403, headers);
+        if (r === "badcard") return json({ error: "bad card", message: "That card isn't one of yours." }, 400, headers);
         if (r === "locked") return json({ error: "locked", message: "Past months of a repeating entry can't be changed." }, 403, headers);
         await store.generateDue();
         return json({ ok: true }, 200, headers);
@@ -374,6 +474,45 @@ export default {
         if (r === "forbidden") return json({ error: "view only", message: "That entry belongs to someone else." }, 403, headers);
         if (r === "locked") return json({ error: "locked", message: "Past months of a repeating entry can't be deleted." }, 403, headers);
         return json({ ok: true }, 200, headers);
+      }
+
+      // ---- credit cards ----
+      if (path === "/api/cards" && request.method === "GET") return json(await store.listCards(), 200, headers);
+      if (path === "/api/cards" && request.method === "PUT") {
+        const list = validCards(await request.json());
+        if (!list) return json({ error: "bad cards" }, 400, headers);
+        return json(await store.saveCards(user.id, list), 200, headers);
+      }
+      const sp = path.match(/^\/api\/cards\/(c[a-f0-9]{12})\/spends$/);
+      if (sp && request.method === "GET") {
+        const to = Math.round(Number(url.searchParams.get("to")));
+        if (!Number.isFinite(to)) return json({ error: "bad date" }, 400, headers);
+        return json(await store.billPreview(sp[1], to), 200, headers);
+      }
+      const cm = path.match(/^\/api\/cards\/(c[a-f0-9]{12})\/(start|bill)$/);
+      if (cm) {
+        const body = request.method === "POST" ? await request.json() : {};
+        const amount = Math.round(Number(body.amount));
+        const amountOk = Number.isFinite(amount) && amount >= 0 && amount <= 100000000;
+        if (cm[2] === "start" && request.method === "POST") {
+          if (!amountOk) return json({ error: "bad amount" }, 400, headers);
+          const r = await store.setCardStart(user.id, cm[1], amount);
+          if (r === "forbidden") return json({ error: "view only" }, 403, headers);
+          return json(await store.listCards(), 200, headers);
+        }
+        if (cm[2] === "bill" && request.method === "POST") {
+          const stmt = Math.round(Number(body.stmt_ts));
+          if (!amountOk || !Number.isFinite(stmt) || stmt > Date.now() + 864e5) return json({ error: "bad bill" }, 400, headers);
+          const r = await store.addBill(user.id, cm[1], stmt, amount);
+          if (r.r === "forbidden") return json({ error: "view only" }, 403, headers);
+          if (r.r === "early") return json({ error: "early", message: "That statement date is before this card's last bill." }, 400, headers);
+          return json(await store.listCards(), 200, headers);
+        }
+        if (cm[2] === "bill" && request.method === "DELETE") {
+          const r = await store.removeLastBill(user.id, cm[1]);
+          if (r === "forbidden") return json({ error: "view only" }, 403, headers);
+          return json(await store.listCards(), 200, headers);
+        }
       }
 
       if (path === "/api/series" && request.method === "GET") return json(await store.listSeries(), 200, headers);

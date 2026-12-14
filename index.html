@@ -136,7 +136,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "4.1";
+const APP_VERSION = "4.2";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -154,8 +154,15 @@ function budgetOf(c, who = state.who) {
 }
 const badge = (id) => `<span class="badge" style="background:${userColor(id)}" aria-label="${esc(userName(id))}">${esc(userName(id).charAt(0))}</span>`;
 const MODES = ["UPI", "Credit card", "Debit card", "Cash", "Auto-debit"];
-const isCC = (e) => !isInc(e) && e.mode === "Credit card";
 const isInc = (e) => e.kind === "income";
+const isPay = (e) => e.kind === "cardpay";   // paying a card bill: leaves the bank, isn't spending
+const isAdj = (e) => e.kind === "cardadj";   // bill minus card spends (cashback −, interest/fees +)
+const isCC = (e) => !isInc(e) && !isPay(e) && !isAdj(e) && e.mode === "Credit card";
+// ---- credit cards ----
+let cardsList = LS.get("em.cards", []);
+const myCards = () => cardsList.filter((c) => c.owner === me() && c.active);
+const cardName = (id) => { const c = cardsList.find((x) => x.id === id); return c ? c.name : "Card"; };
+const PAY_MODES = ["UPI", "Debit card", "Auto-debit"];
 // ---- repeating entries ----
 let seriesList = LS.get("em.series", []);
 const seriesOf = (e) => (e && e.series_id ? seriesList.find((x) => x.id === e.series_id) : null);
@@ -168,7 +175,7 @@ function repeatSummary(a) {
   const day = Number((a.date || todayStr()).split("-")[2]);
   return "On the " + ordinal(day) + " · " + (a.until ? "until " + fmtLong(a.until) : "until you stop it");
 }
-const spends = (l) => l.filter((e) => !isInc(e));
+const spends = (l) => l.filter((e) => !isInc(e) && !isPay(e) && !isAdj(e));
 const incomes = (l) => l.filter(isInc);
 const catsFor = (k) => (k === "income" ? incCats : cats);
 // Each category keeps the same soft colour: by its place in Settings, or a stable pick for old names.
@@ -344,6 +351,7 @@ async function loadMe() {
   setThemeFromServer();
   if (!state.whoTouched) state.who = r.user;
 }
+async function loadCards() { cardsList = await api("/api/cards"); LS.set("em.cards", cardsList); }
 async function loadSeries() { seriesList = await api("/api/series"); LS.set("em.series", seriesList); }
 async function loadCats() {
   [cats, incCats] = await Promise.all([api("/api/categories?kind=expense"), api("/api/categories?kind=income")]);
@@ -363,7 +371,7 @@ async function flushQueue() {
 }
 
 async function refresh(quiet) {
-  try { await loadMe(); await flushQueue(); await Promise.all([loadCats(), loadMonth(), loadSeries()]); render(); }
+  try { await loadMe(); await flushQueue(); await Promise.all([loadCats(), loadMonth(), loadSeries(), loadCards()]); render(); }
   catch (err) {
     if (err.code === 401) { cfg = null; LS.set("em.cfg", null); render(); toast("Please enter your PIN again"); return; }
     if (!quiet) toast(err.code === 429 ? err.message : "Offline — showing saved data");
@@ -402,8 +410,9 @@ function whoSwitch() {
 function monthView() {
   const L = viewList(state.expenses), home = state.who === "home", other = !home && state.who !== me();
   const F = state.catFilter, shown = F ? L.filter((e) => !isInc(e) && e.category === F) : L;
-  const spent = sum(spends(L)), income = sum(incomes(L));
-  const onCC = sum(L.filter(isCC)), fromAccount = spent - onCC;
+  const adj = sum(L.filter(isAdj)), paid = sum(L.filter(isPay));
+  const spent = sum(spends(L)) + adj, income = sum(incomes(L));
+  const onCC = sum(L.filter(isCC)), fromAccount = sum(spends(L)) - onCC + paid;
   const budget = cats.reduce((s, c) => s + budgetOf(c), 0);
   const isNow = state.offset === 0;
   // safe to spend today: each person's leftover budget spread over their own days left, added up for Home
@@ -440,12 +449,14 @@ function monthView() {
         <div><span class="muted" style="font-size:12px;display:block">${onCC ? "Paid from account" : "Spent"}</span><span style="font-size:16px;font-weight:600">${inr(fromAccount)}</span></div>
         ${onCC ? `<div><span class="muted" style="font-size:12px;display:block">On credit card</span><span style="font-size:16px;font-weight:600;color:var(--cc)">${inr(onCC)}</span></div>` : ""}</div>
       ${onCC ? `<span class="muted" style="font-size:12px;line-height:1.4">Credit card spends count in the budget, but aren't taken from income.</span>` : ""}
+      ${paid ? `<span class="muted" style="font-size:12px;line-height:1.4">Paid from account includes card bills paid: ${inr(paid)}.</span>` : ""}
       ${people ? `<div style="height:1px;background:var(--line)"></div><div style="display:flex;flex-direction:column;gap:6px">${people}</div>` : ""}
     </div>` : home && state.expenses.length ? `<div class="card" style="gap:6px">${people}</div>` : ""}
     ${F ? filteredCard(F, L, isNow) : `<div class="card">
       <div class="row"><span class="muted" style="font-size:13px">${isNow ? "Spent so far" : "Spent"}</span>${filterBtn(null)}</div>
       <div style="display:flex;align-items:baseline;gap:8px;flex-wrap:wrap"><span class="big" style="font-size:40px">${inr(spent)}</span>
         ${budget ? `<span class="muted" style="font-size:14px">of ${inr(budget)}</span>` : ""}</div>
+      ${adj ? `<span class="dim" style="font-size:13px">Includes card adjustment ${adj < 0 ? "−" : "+"}${inr(Math.abs(adj))}</span>` : ""}
       ${budget ? `<div class="bar" aria-hidden="true"><div style="width:${pct}%;background:${spent > budget ? "var(--over)" : "var(--accent)"}"></div></div>` : ""}
       <div class="row dim" style="font-size:13px">
         ${budget && isNow ? (left > 0 ? `<span>Safe to spend today: <strong style="color:var(--text)">${inr(safe)}</strong></span>` : `<span style="color:var(--over)">${inr(-left)} over budget</span>`)
@@ -453,14 +464,69 @@ function monthView() {
         ${isNow && daysLeft ? `<span>${daysLeft} day${daysLeft === 1 ? "" : "s"} left</span>` : ""}</div>
     </div>`}
     ${shareBar(L)}
+    ${isNow && !F ? cardsSection() : ""}
     <div><span class="eyebrow">${F ? esc(F) + " entries" : "Entries"}${home ? " · both" : ""}</span>
-      ${shown.length ? shown.map((e) => { const mine = ownerOf(e) === me(), locked = isLocked(e), tag = mine && !locked ? "button" : "div", sr = seriesOf(e);
+      ${shown.length ? shown.map((e) => { const mine = ownerOf(e) === me(), locked = isLocked(e), special = isPay(e) || isAdj(e), tag = mine && !locked && !special ? "button" : "div", sr = seriesOf(e);
+        if (special) return `<div class="entry"><span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span><span>${isPay(e) ? "Card bill paid" : "Card adjustment"}</span><small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${esc(cardName(e.card_id))} · ${isPay(e) ? esc(e.mode) : e.amount < 0 ? "cashback / refund" : "interest / fees"} · ${esc(timeLabel(e))}</small></span></span>
+          <span style="font-weight:600;color:${isAdj(e) && e.amount < 0 ? "var(--ok)" : "var(--text)"}">${isAdj(e) ? (e.amount < 0 ? "−" : "+") + inr(Math.abs(e.amount)) : inr(e.amount)}</span></div>`;
         return `<${tag} class="entry" ${tag === "button" ? `data-act="openEntry" data-id="${esc(e.id)}"` : ""}>
-          <span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span><span style="display:inline-flex;align-items:center;gap:6px">${esc(e.note || e.category)}${e.series_id && !locked ? `<span style="color:var(--accent-text);display:inline-flex">${REPEAT_ICON}</span>` : ""}</span><small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${isInc(e) ? "Income · " + esc(e.category) : esc(e.category) + " · " + esc(e.mode)} · ${esc(timeLabel(e))}${e.series_id && !locked && sr && sr.active ? " · repeats monthly" : ""}${queue.some((q) => q.id === e.id) ? " · waiting to sync" : ""}</small></span></span>
+          <span style="display:flex;align-items:center;gap:10px">${home ? badge(ownerOf(e)) : ""}<span><span style="display:inline-flex;align-items:center;gap:6px">${esc(e.note || e.category)}${e.series_id && !locked ? `<span style="color:var(--accent-text);display:inline-flex">${REPEAT_ICON}</span>` : ""}</span><small>${home ? esc(userName(ownerOf(e))) + " · " : ""}${isInc(e) ? "Income · " + esc(e.category) : esc(e.category) + " · " + esc(e.mode) + (e.card_id ? " · " + esc(cardName(e.card_id)) : "")} · ${esc(timeLabel(e))}${e.series_id && !locked && sr && sr.active ? " · repeats monthly" : ""}${queue.some((q) => q.id === e.id) ? " · waiting to sync" : ""}</small></span></span>
           <span style="display:flex;align-items:center;gap:6px;font-weight:600${isInc(e) ? ";color:var(--ok)" : ""}">${!mine ? LOCK_ICON("View only") : locked ? LOCK_ICON("Past month — locked") : ""}${isInc(e) ? "+" : ""}${inr(e.amount)}</span></${tag}>`; }).join("")
       : `<p class="muted" style="font-size:14px">${F ? "No " + esc(F) + " entries" : "Nothing logged"} ${isNow ? "yet this month" : "this month"}.</p>`}
     </div></div>`;
 }
+function billDiff(spends, bill) {
+  const d = bill - spends;
+  return `<div class="row" style="font-size:14px"><span class="muted">Difference</span><span style="font-weight:700;color:${d < 0 ? "var(--ok)" : d > 0 ? "var(--over)" : "var(--text)"}">${d === 0 ? "none" : (d < 0 ? "−" : "+") + inr(Math.abs(d)) + (d < 0 ? " cashback / refund" : " interest / fees")}</span></div>`;
+}
+// ---------------- credit cards on the Month page ----------------
+const fmtMs = (ms) => fmtDay(new Date(ms));
+// the latest statement day on or before today (for the Bill generated date), as yyyy-mm-dd
+function lastStmtDate(day) {
+  const t = new Date(); let y = t.getFullYear(), m = t.getMonth();
+  const at = (yy, mm) => new Date(yy, mm, Math.min(day, new Date(yy, mm + 1, 0).getDate()));
+  let d = at(y, m); if (d > t) { m--; if (m < 0) { m = 11; y--; } d = at(y, m); }
+  return dateStr(d);
+}
+function nextStmt(day) {
+  const t = new Date(); let y = t.getFullYear(), m = t.getMonth();
+  const at = (yy, mm) => new Date(yy, mm, Math.min(day, new Date(yy, mm + 1, 0).getDate()));
+  let d = at(y, m); if (d.toDateString() !== t.toDateString() && d < t) { m++; if (m > 11) { m = 0; y++; } d = at(y, m); }
+  return d.getTime();
+}
+const linkBtn = (act, id, label) => `<button data-act="${act}" data-id="${esc(id)}" style="background:none;border:none;padding:4px 0;color:var(--accent-text);font-size:12px;font-weight:600">${label}</button>`;
+const smallBtn = (act, id, label, primary) => `<button data-act="${act}" data-id="${esc(id)}" style="height:36px;padding:0 14px;border-radius:18px;flex-shrink:0;font-size:13px;font-weight:600;${primary ? "background:var(--accent);color:var(--on-accent);border:none" : "background:transparent;color:var(--text);border:1px solid var(--line)"}">${label}</button>`;
+function cardsSection() {
+  const home = state.who === "home";
+  const list = cardsList.filter((c) => home || c.owner === state.who);
+  if (!list.length) {
+    const ccNow = viewList(state.expenses).some(isCC);
+    return state.who === me() && ccNow ? `<div class="card" style="gap:6px"><span class="eyebrow">Credit cards</span><span class="dim" style="font-size:13px;line-height:1.5">Add your cards in Settings to track bills and payments.</span></div>` : "";
+  }
+  const rows = list.map((c) => {
+    const mine = c.owner === me(), lb = c.last_bill, paidBill = lb && !lb.start && c.due <= 0;
+    let title, sub, action = "";
+    if (c.due > 0) {
+      title = `<span class="muted">Bill due</span> <strong>${inr(c.due)}</strong>`;
+      sub = (lb.start ? "Starting amount" : "Statement " + fmtMs(lb.stmt_ts) + (c.due < lb.amount ? " · part paid" : "")) + (c.unbilled ? " · " + inr(c.unbilled) + " unbilled since" : "");
+      if (mine) action = smallBtn("cardPay", c.id, "Pay bill", true);
+    } else {
+      title = `<span class="muted">Unbilled so far</span> <strong>${inr(c.unbilled)}</strong>`;
+      sub = "Next statement " + fmtMs(nextStmt(c.stmt_day)) + (c.due < 0 ? " · overpaid " + inr(-c.due) : "");
+      if (mine) action = smallBtn("cardBill", c.id, "Bill generated", false);
+    }
+    const links = mine ? [c.due > 0 && lb && !lb.start ? linkBtn("cardUndoBill", c.id, "Undo bill") : "", c.due > 0 ? linkBtn("cardBill", c.id, "Next bill generated") : "",
+      paidBill && c.last_pay ? linkBtn("cardUndoPay", c.id, "Undo last payment") : ""].filter(Boolean).join(" · ") : "";
+    return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)">
+      <div style="display:flex;flex-direction:column;gap:3px;min-width:0">
+        <span style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600">${home ? badge(c.owner) : ""}${esc(c.name)}${paidBill ? `<span style="font-size:12px;font-weight:600;color:var(--ok)">✓ ${inr(lb.amount)} bill paid</span>` : ""}</span>
+        <span class="muted" style="font-size:12px">${esc(sub)}</span>
+        <span style="font-size:14px">${title}</span>${links ? `<span>${links}</span>` : ""}</div>
+      ${action}</div>`;
+  }).join("");
+  return `<div class="card" style="gap:0"><span class="eyebrow" style="margin-bottom:2px">Credit cards</span>${rows}</div>`;
+}
+
 const FILTER_CHEV = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`;
 function filterBtn(F) {
   return `<button data-act="openCatFilter" aria-label="Show category: ${esc(F || "All categories")}" style="height:34px;padding:0 12px;border-radius:17px;border:1px solid ${F ? "var(--accent)" : "var(--line)"};background:${F ? "var(--chip-on)" : "transparent"};color:var(--text);font-size:13px;font-weight:600;display:inline-flex;align-items:center;gap:6px;max-width:60%;white-space:nowrap;overflow:hidden">
@@ -500,6 +566,11 @@ function chipsFor(list, a) {
     <span style="overflow:hidden;text-overflow:ellipsis">${esc(picked || "More")}</span>${MORE_CHEV}</button>`;
 }
 
+// the card a credit card spend goes on: the one picked, else the last one used, else the first
+function pickCard(a) {
+  const ok = (id) => myCards().some((c) => c.id === id), last = LS.get("em.lastCard", null);
+  return ok(a.card) ? a.card : ok(last) ? last : (myCards()[0] || {}).id || null;
+}
 function addView(a = state.add, editing = false) {
   const inc = a.kind === "income", list = catsFor(a.kind);
   if (!a.cat || (!list.some((c) => c.name === a.cat) && !editing)) a.cat = list[0] ? list[0].name : null;
@@ -514,7 +585,8 @@ function addView(a = state.add, editing = false) {
       <button class="switchbtn" data-act="repeatTick" role="switch" aria-checked="${!!a.repeat}" aria-label="Repeat every month">
         <span class="sw ${a.repeat ? "on" : ""}" aria-hidden="true"><span></span></span><span class="swl">Repeat</span></button></div>
     <div class="chips">${chipsFor(list, a)}</div>
-    ${inc ? "" : `<div class="modes" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${MODES.map((m) => `<button class="mode ${m === a.mode ? "on" : ""}" data-act="mode" data-mode="${m}">${m}</button>`).join("")}</div>`}
+    ${inc ? "" : `<div class="modes" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${MODES.map((m) => `<button class="mode ${m === a.mode ? "on" : ""}" data-act="mode" data-mode="${m}">${m}</button>`).join("")}${a.mode === "Credit card" && myCards().length
+      ? `<button class="mode" data-act="openCardPick" aria-label="Which card: ${esc(cardName(pickCard(a)))}" style="display:inline-flex;align-items:center;justify-content:center;gap:4px;border-color:var(--accent);background:var(--chip-on);font-weight:600"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(cardName(pickCard(a)))}</span>${MORE_CHEV}</button>` : ""}</div>`}
     ${a.adding ? `<div style="display:flex;flex-direction:column;gap:6px"><label for="aNew" style="font-size:12px;color:var(--muted)">New category name</label>
       <div style="display:flex;gap:8px"><input id="aNew" class="field" maxlength="40" placeholder="${inc ? "e.g. Bonus, Rent received" : "e.g. Kids, Pets, Gifts"}" value="${esc(a.draft)}" style="border-color:var(--accent)">
       <button class="ghost" data-act="cancelCat">Cancel</button><button class="ghost" data-act="saveCat" style="background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Add</button></div></div>`
@@ -527,6 +599,38 @@ function addView(a = state.add, editing = false) {
 
 function sheetView() {
   const sh = state.sheet, a = form();
+  if (sh.type === "cardBill" || sh.type === "cardPay") {
+    const c = cardsList.find((x) => x.id === sh.card); if (!c) return "";
+    const box = (inner) => `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="${esc(c.name)}"><span class="grab" aria-hidden="true"></span>${inner}</div></div>`;
+    const line = (l, v, strong) => `<div class="row" style="font-size:14px"><span class="muted">${l}</span><span style="font-weight:${strong ? 700 : 500}">${v}</span></div>`;
+    if (sh.type === "cardBill") {
+      const sp = sh.preview, from = sp && sp.from ? fmtMs(sp.from + 1) : sp && sp.first ? fmtMs(sp.first) : "";
+      return box(`<span class="big" style="font-size:22px">${esc(c.name)} · bill generated</span>
+        <label class="row" style="font-size:14px"><span class="muted">Statement date</span><input id="bDate" type="date" class="field" value="${esc(sh.date)}" max="${todayStr()}" style="width:auto;height:40px"></label>
+        ${line("Card spends" + (from ? " " + esc(from) + " – " + esc(fmtMs(new Date(sh.date + "T12:00").getTime())) : ""), sp ? inr(sp.spends) : "…", true)}
+        <span style="font-size:14px;font-weight:600">Final bill amount</span>
+        <input id="bAmt" class="field" inputmode="numeric" value="${sp ? sp.spends : ""}" style="height:52px;font-size:22px;font-weight:700" aria-label="Final bill amount">
+        <div class="card" style="gap:6px;padding:12px 14px"><div id="bDiff">${billDiff(sp ? sp.spends : 0, sp ? sp.spends : 0)}</div>
+          <span class="muted" style="font-size:12px;line-height:1.45">The difference is saved as a card adjustment, so Spent matches the bill. Category charts keep what you bought.</span></div>
+        <button class="primary" data-act="cardBillSave" ${sp ? "" : "disabled"}>Save bill</button>`);
+    }
+    return box(`<span class="big" style="font-size:22px">Pay ${esc(c.name)} bill</span>
+      ${line("Due", inr(c.due), true)}
+      <span style="font-size:14px;font-weight:600">Paying now</span>
+      <input id="pAmt" class="field" inputmode="numeric" value="${c.due}" style="height:52px;font-size:22px;font-weight:700" aria-label="Amount paying now">
+      <span class="muted" style="font-size:13px">Paid from</span>
+      <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px">${PAY_MODES.map((m) => `<button class="mode ${sh.mode === m ? "on" : ""}" data-act="payMode" data-mode="${m}">${m}</button>`).join("")}</div>
+      <label class="row" style="font-size:14px"><span class="muted">Date</span><input id="pDate" type="date" class="field" value="${todayStr()}" max="${todayStr()}" style="width:auto;height:40px"></label>
+      <span class="muted" style="font-size:12px;line-height:1.45">Taken from Left this month. Spent doesn't change. Pay less to make a part payment; the rest stays due.</span>
+      <button class="primary" data-act="cardPaySave">Pay</button>`);
+  }
+  if (sh.type === "cardPick") {
+    const cur = pickCard(a);
+    return `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="Which card">
+      <span class="grab" aria-hidden="true"></span><span class="big" style="font-size:22px">Which card</span>
+      <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px">${myCards().map((c) => `<button class="opt ${c.id === cur ? "on" : ""}" data-act="pickCard" data-id="${esc(c.id)}" style="padding:13px 14px"><span class="t" style="font-weight:${c.id === cur ? 600 : 500}">${esc(c.name)}</span></button>`).join("")}</div>
+    </div></div>`;
+  }
   if (sh.type === "more") {
     const list = catsFor(a.kind), top = new Set(topCats(list).map((c) => c.name)), rest = list.filter((c) => !top.has(c.name));
     return `<div class="overlay" data-act="sheetBg"><div class="panel" role="dialog" aria-modal="true" aria-label="More categories">
@@ -589,13 +693,15 @@ function summarySentences(all, prevAll) {
   const out = [], cur = spends(all), prev = spends(prevAll);
   const home = state.who === "home", mine = state.who === me();
   const subj = home ? "Together you" : mine ? "You" : userName(state.who), poss = home || mine ? "your" : "their";
-  const income = sum(incomes(all)), onCC = sum(all.filter(isCC)), spentAll = sum(cur) - onCC;
+  const income = sum(incomes(all)), onCC = sum(all.filter(isCC)), spentAll = sum(cur) - onCC + sum(all.filter(isPay));
   if (income) {
     const kept = income - spentAll;
     out.push(kept >= 0 ? `${subj} kept ${inr(kept)} of ${poss} ${inr(income)} income (${Math.round(kept / income * 100)}%).`
                        : `${subj} spent ${inr(-kept)} more than ${home || mine ? "you" : "they"} earned this month.`);
   }
-  if (onCC) out.push(`${inr(onCC)} went on ${home ? "credit cards" : poss + " credit card"} — counted as spending, not yet taken from income.`);
+  const billsPaid = sum(all.filter(isPay));
+  if (onCC) out.push(`${inr(onCC)} went on ${home ? "credit cards" : poss + " credit card"} — counted as spending; it leaves ${home || mine ? "your" : "their"} income when the bill is paid.`);
+  if (billsPaid) out.push(`${inr(billsPaid)} of card bills ${billsPaid ? "were" : ""} paid from income this month.`);
   const tc = totals(cur), tp = totals(prev);
   const ranked = Object.entries(tc).sort((a, b) => b[1] - a[1]);
   if (!ranked.length) return out.length ? out : ["Nothing logged this month."];
@@ -618,7 +724,7 @@ function summarySentences(all, prevAll) {
 
 function summaryView() {
   const all = viewList(state.expenses), cur = spends(all);
-  const spent = sum(cur), budget = cats.reduce((s, c) => s + budgetOf(c), 0);
+  const spent = sum(cur) + sum(all.filter(isAdj)), budget = cats.reduce((s, c) => s + budgetOf(c), 0);
   const isNow = state.offset === 0;
   const ranked = Object.entries(totals(cur)).sort((a, b) => b[1] - a[1]);
   const max = ranked.length ? ranked[0][1] : 1;
@@ -640,6 +746,30 @@ function summaryView() {
     </div></div>`;
 }
 
+function cardsSettings() {
+  const rows = state.cardDraft || myCards().map((c) => ({ id: c.id, name: c.name, stmt_day: c.stmt_day }));
+  const noStart = myCards().filter((c) => !c.last_bill);
+  const X = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
+  return `<span class="eyebrow" style="margin-top:12px">Credit cards</span>
+    <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Each card with the day of the month its statement comes (the second box). Removing a card keeps its past entries.</p>
+    <div id="cardList" style="display:flex;flex-direction:column;gap:8px">
+      ${rows.map((c, i) => `<div class="catrow" data-card-row data-id="${esc(c.id || "")}">
+        <input class="field" data-k="name" value="${esc(c.name)}" maxlength="30" placeholder="Card name" aria-label="Card name">
+        <select class="field" data-k="day" aria-label="Statement day">${Array.from({ length: 31 }, (_, d) => `<option value="${d + 1}" ${Number(c.stmt_day) === d + 1 ? "selected" : ""}>${ordinal(d + 1)}</option>`).join("")}</select>
+        <button class="iconbtn" data-act="rmCard" data-i="${i}" aria-label="Remove ${esc(c.name || "card")}">${X}</button></div>`).join("")}
+    </div>
+    <div style="display:flex;gap:8px"><button class="ghost" data-act="addCardRow" style="flex:1">+ Add card</button>
+      <button class="ghost" data-act="saveCards" style="flex:1;background:var(--accent);color:var(--on-accent);border:none;font-weight:600">Save cards</button></div>
+    ${noStart.length ? `<span class="eyebrow" style="margin-top:12px">Starting point · one time</span>
+    <p class="muted" style="margin:0;font-size:13px;line-height:1.5">What does each card owe right now? Use the latest bill, or 0 if it's paid. Card spends logged before this are treated as part of it, so nothing is counted twice.</p>
+    ${noStart.map((c) => `<div class="row" style="gap:8px"><span style="font-size:15px;flex:1">${esc(c.name)}</span>
+      <input class="field" id="start-${esc(c.id)}" inputmode="numeric" placeholder="₹0" style="width:120px" aria-label="${esc(c.name)} owes right now">
+      <button class="ghost" data-act="cardStart" data-id="${esc(c.id)}" style="width:auto;padding:0 16px">Set</button></div>`).join("")}` : ""}`;
+}
+function readCardRows() {
+  return [...document.querySelectorAll("[data-card-row]")].map((r) => ({ id: r.dataset.id || null,
+    name: r.querySelector('[data-k="name"]').value.trim(), stmt_day: Number(r.querySelector('[data-k="day"]').value) }));
+}
 function settingsView() {
   return `<div class="wrap">
     <span class="eyebrow">Categories &amp; your monthly budgets</span>
@@ -675,6 +805,7 @@ function settingsView() {
     <div class="who" role="group" aria-label="Theme">${[["dark", "Dark"], ["light", "Light"], ["auto", "Match phone"]].map(([v, l]) =>
       `<button data-act="theme" data-v="${v}" class="${themePref === v ? "on" : ""}" aria-pressed="${themePref === v}">${l}</button>`).join("")}</div>
     <p class="muted" style="margin:0;font-size:13px;line-height:1.5">Saved to your profile, so it follows you to any phone you sign in on.</p>
+    ${cardsSettings()}
     <span class="eyebrow" style="margin-top:12px">Backup</span>
     <button class="ghost" data-act="export">Download all entries (CSV)</button>
     <span class="eyebrow" style="margin-top:12px">This device</span>
@@ -708,6 +839,60 @@ async function saveCatsList(list, msg, kind = "expense") {
 async function onAction(btn) {
   const act = btn.dataset.act, a = form();
   if (act === "pick") { state.pick = btn.dataset.id; const p = $("#sPin").value; render(); $("#sPin").value = p; $("#sPin").focus(); return; }
+  if (act === "openCardPick") { keepAddInputs(); state.sheet = { type: "cardPick" }; return render(); }
+  if (act === "pickCard") { form().card = btn.dataset.id; state.sheet = null; return render(); }
+  if (act === "cardBill") {
+    const c = cardsList.find((x) => x.id === btn.dataset.id); if (!c) return;
+    state.sheet = { type: "cardBill", card: c.id, date: lastStmtDate(c.stmt_day), preview: null }; render(); return billPreview();
+  }
+  if (act === "cardPay") { state.sheet = { type: "cardPay", card: btn.dataset.id, mode: "UPI" }; return render(); }
+  if (act === "payMode") { const v = $("#pAmt") ? $("#pAmt").value : null; state.sheet.mode = btn.dataset.mode; render(); if (v !== null) $("#pAmt").value = v; return; }
+  if (act === "cardBillSave") {
+    const sh = state.sheet, amount = Math.round(Number(($("#bAmt").value || "").replace(/[^0-9]/g, "")));
+    if (!Number.isFinite(amount) || $("#bAmt").value.trim() === "") return toast("Enter the bill amount");
+    const [y, m, d] = sh.date.split("-").map(Number), end = new Date(y, m - 1, d, 23, 59, 59).getTime();
+    try { cardsList = await api("/api/cards/" + sh.card + "/bill", { method: "POST", body: JSON.stringify({ stmt_ts: Math.min(end, Date.now()), amount }) }); LS.set("em.cards", cardsList); }
+    catch (err) { return toast(err.code === 400 ? "That statement date is before this card's last bill" : err.code ? err.message : "You're offline — try again when connected"); }
+    state.sheet = null; toast("Bill saved · " + inr(amount) + " due"); return refresh(true);
+  }
+  if (act === "cardPaySave") {
+    const sh = state.sheet, amount = Math.round(Number(($("#pAmt").value || "").replace(/[^0-9]/g, "")));
+    if (!amount) return toast("Enter the amount paid");
+    const ds = $("#pDate").value || todayStr(), [y, m, d] = ds.split("-").map(Number);
+    const ts = ds === todayStr() ? Date.now() : new Date(y, m - 1, d, 12, 0).getTime();
+    const e = { id: crypto.randomUUID(), ts, amount, category: "Card bill", mode: sh.mode, note: "", kind: "cardpay", card_id: sh.card, saved: Date.now() };
+    try { await api("/api/expenses", { method: "POST", body: JSON.stringify(e) }); }
+    catch (err) { return toast(err.code ? err.message : "You're offline — try again when connected"); }
+    state.sheet = null; toast("Paid " + inr(amount) + " · " + cardName(sh.card)); return refresh(true);
+  }
+  if (act === "cardUndoBill") {
+    if (!confirm("Remove the latest bill for " + cardName(btn.dataset.id) + "? Its adjustment goes too.")) return;
+    try { cardsList = await api("/api/cards/" + btn.dataset.id + "/bill", { method: "DELETE" }); } catch (err) { return toast(err.code ? err.message : "You're offline — try again when connected"); }
+    return refresh(true);
+  }
+  if (act === "cardUndoPay") {
+    const c = cardsList.find((x) => x.id === btn.dataset.id); if (!c || !c.last_pay) return;
+    if (!confirm("Remove the " + inr(c.last_pay.amount) + " payment for " + c.name + "?")) return;
+    try { await api("/api/expenses/" + c.last_pay.id, { method: "DELETE" }); } catch (err) { return toast(err.code ? err.message : "You're offline — try again when connected"); }
+    return refresh(true);
+  }
+  if (act === "addCardRow") { state.cardDraft = readCardRows().concat([{ id: null, name: "", stmt_day: 1 }]); render(); const ins = document.querySelectorAll('[data-card-row] [data-k="name"]'); if (ins.length) ins[ins.length - 1].focus(); return; }
+  if (act === "rmCard") { const rows = readCardRows(); rows.splice(Number(btn.dataset.i), 1); state.cardDraft = rows; return render(); }
+  if (act === "saveCards") {
+    const rows = readCardRows().filter((c) => c.name);
+    const names = rows.map((c) => c.name.toLowerCase());
+    if (new Set(names).size !== names.length) return toast("Two cards have the same name");
+    try { cardsList = await api("/api/cards", { method: "PUT", body: JSON.stringify(rows) }); LS.set("em.cards", cardsList); }
+    catch (err) { return toast(err.code ? "Couldn't save the cards" : "You're offline — try again when connected"); }
+    state.cardDraft = null; render(); return toast("Cards saved");
+  }
+  if (act === "cardStart") {
+    const v = ($("#start-" + btn.dataset.id).value || "").replace(/[^0-9]/g, "");
+    if (v === "") return toast("Enter what the card owes now, or 0");
+    try { cardsList = await api("/api/cards/" + btn.dataset.id + "/start", { method: "POST", body: JSON.stringify({ amount: Number(v) }) }); LS.set("em.cards", cardsList); }
+    catch (err) { return toast(err.code ? err.message : "You're offline — try again when connected"); }
+    render(); return toast("Starting point set for " + cardName(btn.dataset.id));
+  }
   if (act === "openMore") { keepAddInputs(); state.sheet = { type: "more" }; return render(); }
   if (act === "pickMore") { form().cat = btn.dataset.name; state.sheet = null; return render(); }
   if (act === "moreNew") { const a = form(); state.sheet = null; a.adding = true; a.draft = ""; render(); const i = $("#aNew"); if (i) i.focus(); return; }
@@ -795,6 +980,7 @@ async function onAction(btn) {
     } else when = a.date === todayStr() ? now : new Date(y, m - 1, d, 12, 0);
     const inc = a.kind === "income";
     const e = { id: state.edit ? a.id : crypto.randomUUID(), ts: when.getTime(), amount, category: a.cat, mode: inc ? "" : a.mode, note: a.note.trim(), kind: a.kind, owner: me(), saved: Date.now() };
+    if (!inc && a.mode === "Credit card" && pickCard(a)) { e.card_id = pickCard(a); LS.set("em.lastCard", e.card_id); }
     e.updated_at = e.saved;   // shown straight away; the server keeps its own copy
     // repeating: tell the server to start, stop or change the monthly repeat
     const wasRepeating = !!(state.edit && a.seriesId && a.seriesActive);
@@ -811,11 +997,12 @@ async function onAction(btn) {
       return e.repeat !== undefined ? refresh(true) : render();
     }
     if (inCycle(e)) state.expenses = [e].concat(state.expenses).sort((p, q) => q.ts - p.ts);
-    state.add = { kind: a.kind, amt: "0", cat: a.cat, mode: a.mode, note: "", date: todayStr(), adding: false, draft: "",
+    state.add = { kind: a.kind, amt: "0", cat: a.cat, mode: a.mode, card: a.card, note: "", date: todayStr(), adding: false, draft: "",
       repeat: a.mode === "Auto-debit" && a.kind !== "income", until: null };
     render(); toast("Saved " + (inc ? "+" : "") + inr(amount) + " · " + e.category + (e.repeat ? " · repeats monthly" : ""));
     try { await flushQueue(); } catch (err) {}
     if (e.repeat) await refresh(true);
+    else if (e.card_id) { try { await loadCards(); } catch (err) {} }
     if (state.tab === "month") render();
     return;
   }
@@ -828,7 +1015,7 @@ async function onAction(btn) {
     if (!e || ownerOf(e) !== me()) return;
     if (isLocked(e)) return toast("Past months of a repeating entry are locked");
     const ds = dateStr(new Date(e.ts));
-    state.edit = { kind: e.kind || "expense", id: e.id, amt: String(e.amount), cat: e.category, mode: e.mode === "Card" ? "Debit card" : e.mode || "UPI", note: e.note || "", date: ds, origDate: ds, origTs: e.ts, adding: false, draft: "" };
+    state.edit = { kind: e.kind || "expense", id: e.id, amt: String(e.amount), cat: e.category, mode: e.mode === "Card" ? "Debit card" : e.mode || "UPI", note: e.note || "", card: e.card_id || null, date: ds, origDate: ds, origTs: e.ts, adding: false, draft: "" };
     const sr = seriesOf(e);
     Object.assign(state.edit, { seriesId: e.series_id || null, monthKey: e.month_key || null, seriesActive: !!(sr && sr.active),
       repeat: !!(sr && sr.active), until: sr && sr.until_ts ? sr.until_ts : null, repeatTouched: true });
@@ -901,6 +1088,20 @@ document.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-act]");
   if (btn && btn.dataset.act === "sheetBg" && ev.target !== btn) return;   // taps inside the pop-up don't close it
   if (btn) onAction(btn);
+});
+async function billPreview() {
+  const sh = state.sheet; if (!sh || sh.type !== "cardBill") return;
+  const [y, m, d] = sh.date.split("-").map(Number), end = Math.min(new Date(y, m - 1, d, 23, 59, 59).getTime(), Date.now());
+  try { sh.preview = await api("/api/cards/" + sh.card + "/spends?to=" + end); } catch (err) { return toast("You're offline — try again when connected"); }
+  if (state.sheet === sh) render();
+}
+document.addEventListener("input", (ev) => {
+  if (ev.target.id === "bAmt" && state.sheet && state.sheet.preview) {
+    const v = Math.round(Number(ev.target.value.replace(/[^0-9]/g, "")) || 0); $("#bDiff").innerHTML = billDiff(state.sheet.preview.spends, v);
+  }
+});
+document.addEventListener("change", (ev) => {
+  if (ev.target.id === "bDate" && state.sheet && ev.target.value) { state.sheet.date = ev.target.value; state.sheet.preview = null; render(); billPreview(); }
 });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.id === "sPin") { const b = document.querySelector('[data-act="connect"]'); if (b) onAction(b); } });
 document.addEventListener("change", (ev) => { if (ev.target.id === "aDate" && ev.target.value) form().date = ev.target.value; });
