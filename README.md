@@ -44,7 +44,8 @@ To turn on Wife's sign-in: add a repository secret **`EXPENSE_PIN_WIFE`** with h
 
 Update the `EXPENSE_PIN` (or `EXPENSE_PIN_WIFE`) secret, then re-run the deploy workflow. Each device will ask for the new PIN.
 
-## Credit card bills (v4.2)
-- **Settings → Credit cards:** add each card with its statement day. **Starting point** (one time per card): what it owes right now; card spends logged before that aren't billed again.
-- **Add:** with Credit card picked, the button next to Auto-debit says which card (tap to change; remembers the last one).
-- **Month → Credit cards:** *Bill generated* → pick the statement date, enter the final bill. The difference from the card spends (cashback/refund −, interest/fees +) is saved as a card adjustment, so Spent matches the bill; category charts keep what was bought. *Pay bill* → amount + UPI / Debit card / Auto-debit; it comes out of Left this month, Spent doesn't change. Part payments leave the rest due. *Undo bill* / *Undo last payment* reverse a mistake.
+## Credit card dues (v5.0)
+- **Month → Card dues:** what you still owe on all your credit cards together. Card spends add to it; **Pay card bill** takes it down.
+- **Pay card bill:** amount paid (comes out of Left this month) + optional cashback (lowers Spent and the dues). Tap a "Card bill paid" entry to edit or remove it.
+- **Settings → Credit card dues:** set what you owe right now, once (or again if it's ever off). Card spends logged before that count as part of it.
+- Replaced the per-card setup of v4.2–4.4 (cards, statement days, bill generated); what was owed there carried over as the starting dues.

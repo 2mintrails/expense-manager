@@ -80,7 +80,33 @@ export class Store extends DurableObject {
         SELECT 'shivam', kind, name, budget FROM categories WHERE budget > 0`);
       this.setMeta("v4", "done");
     }
+    // v8: simple card dues (one number per person) replaces per-card bills. What each person owed on their
+    // cards at the switch becomes their starting dues; card spends from then on add to it, payments take it down.
+    if (this.meta("v8", "") !== "done") {
+      const now = Date.now();
+      for (const u of USERS) {
+        const mine = this.listCards().filter((c) => c.owner === u.id);
+        if (mine.length && !this.meta("dues:" + u.id, ""))
+          this.setMeta("dues:" + u.id, JSON.stringify({ amount: mine.reduce((t, c) => t + c.due + c.unbilled, 0), ts: now }));
+      }
+      this.setMeta("v8", "done");
+    }
   }
+  // ---- card dues (simple) ----
+  // dues = starting amount + card spends since then − bills paid since then − cashback since then
+  listDues() {
+    const one = (q, ...a) => (this.sql.exec(q, ...a).toArray()[0] || {}).v || 0;
+    return USERS.map((u) => {
+      const st = this.meta("dues:" + u.id, "");
+      if (!st) return { owner: u.id, set: false, amount: 0 };
+      const { amount, ts } = JSON.parse(st);
+      const spends = one(`SELECT SUM(amount) AS v FROM expenses WHERE owner = ? AND kind = 'expense' AND mode = 'Credit card' AND ts > ?`, u.id, ts);
+      const paid = one(`SELECT SUM(amount) AS v FROM expenses WHERE owner = ? AND kind = 'cardpay' AND ts > ?`, u.id, ts);
+      const cashback = -one(`SELECT SUM(amount) AS v FROM expenses WHERE owner = ? AND kind = 'cardadj' AND id LIKE 'cb-%' AND ts > ?`, u.id, ts);
+      return { owner: u.id, set: true, start: amount, since: ts, amount: amount + spends - paid - cashback };
+    });
+  }
+  setDues(owner, amount) { this.setMeta("dues:" + owner, JSON.stringify({ amount, ts: Date.now() })); return this.listDues(); }
 
   meta(k, fallback) {
     const row = this.sql.exec(`SELECT v FROM meta WHERE k = ?`, k).toArray()[0];
@@ -167,7 +193,6 @@ export class Store extends DurableObject {
     const old = this.row(e.id);
     if (old && old.owner !== owner) return "forbidden";
     if (e.card_id && !this.card(e.card_id, owner)) return "badcard";
-    if (e.kind === "cardpay" && !e.card_id) return "badcard";
     if (old && old.kind === "cardadj") return "forbidden";
     if (old && old.series_id && old.month_key < ymOf(Date.now())) return "locked";
     let sid = old ? old.series_id : null;
@@ -176,6 +201,12 @@ export class Store extends DurableObject {
       ON CONFLICT(id) DO UPDATE SET ts = excluded.ts, amount = excluded.amount, category = excluded.category,
       mode = excluded.mode, note = excluded.note, kind = excluded.kind, month_key = excluded.month_key, updated_at = excluded.updated_at, card_id = excluded.card_id`,
       e.id, e.ts, e.amount, e.category, e.mode, e.note, e.kind, owner, sid, sid ? ymOf(e.ts) : null, e.saved, e.card_id);
+    if (e.kind === "cardpay") {   // cashback on that bill: lowers Spent and the dues, never touches the bank
+      this.sql.exec(`DELETE FROM expenses WHERE id = ?`, "cb-" + e.id);
+      if (e.cashback > 0)
+        this.sql.exec(`INSERT INTO expenses (id, ts, amount, category, mode, note, kind, owner, updated_at) VALUES (?, ?, ?, 'Cashback', '', '', 'cardadj', ?, ?)`,
+          "cb-" + e.id, e.ts, -e.cashback, owner, e.saved);
+    }
     if (repeat === true && !sid) {
       sid = "s" + e.id.replace(/-/g, "").slice(0, 20);
       this.sql.exec(`INSERT OR REPLACE INTO series (id, owner, kind, amount, category, mode, note, day, start_ts, until_ts, active, skips)
@@ -196,7 +227,8 @@ export class Store extends DurableObject {
     const old = this.row(id);
     if (!old) return "ok";
     if (old.owner !== owner) return "forbidden";
-    if (old.kind === "cardadj") return "forbidden";   // removed with its bill
+    if (old.kind === "cardadj") return "forbidden";   // removed with its bill / payment
+    if (old.kind === "cardpay") this.sql.exec(`DELETE FROM expenses WHERE id = ?`, "cb-" + id);
     if (old.series_id && old.month_key < ymOf(Date.now())) return "locked";
     if (old.series_id && how === "stop") { this.sql.exec(`UPDATE series SET active = 0 WHERE id = ?`, old.series_id); return "ok"; }
     if (old.series_id && how === "delete") this.sql.exec(`UPDATE series SET active = 0 WHERE id = ?`, old.series_id);
@@ -384,7 +416,9 @@ function validExpense(body) {
   // saved = when the person tapped Save (sent by the app, so an offline entry keeps its real time)
   const now = Date.now(), sv = Math.round(Number(body.saved));
   const saved = Number.isFinite(sv) && sv > now - 400 * 864e5 && sv <= now + 5 * 60e3 ? Math.min(sv, now) : now;
-  return { id, ts, amount, category, mode, note: cleanText(body.note, 120), kind, saved, card_id };
+  const cb = Math.round(Number(body.cashback));
+  const cashback = kind === "cardpay" && Number.isFinite(cb) && cb > 0 && cb <= 100000000 ? cb : 0;
+  return { id, ts, amount, category, mode, note: cleanText(body.note, 120), kind, saved, card_id, cashback };
 }
 function validCategories(list) {
   if (!Array.isArray(list) || list.length === 0 || list.length > 50) return null;
@@ -503,7 +537,14 @@ export default {
         return json({ ok: true }, 200, headers);
       }
 
-      // ---- credit cards ----
+      // ---- card dues ----
+      if (path === "/api/dues" && request.method === "GET") return json(await store.listDues(), 200, headers);
+      if (path === "/api/dues" && request.method === "PUT") {
+        const amount = Math.round(Number((await request.json()).amount));
+        if (!Number.isFinite(amount) || amount < 0 || amount > 100000000) return json({ error: "bad amount" }, 400, headers);
+        return json(await store.setDues(user.id, amount), 200, headers);
+      }
+      // ---- credit cards (per card, no longer shown in the app) ----
       if (path === "/api/cards" && request.method === "GET") return json(await store.listCards(), 200, headers);
       if (path === "/api/cards" && request.method === "PUT") {
         const list = validCards(await request.json());
