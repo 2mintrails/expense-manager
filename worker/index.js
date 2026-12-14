@@ -250,9 +250,9 @@ export class Store extends DurableObject {
       const lastPay = this.sql.exec(`SELECT id, amount, ts FROM expenses WHERE card_id = ? AND kind = 'cardpay' ORDER BY ts DESC LIMIT 1`, c.id).toArray()[0] || null;
       return { id: c.id, owner: c.owner, name: c.name, stmt_day: c.stmt_day, pos: c.pos, active: !!c.active,
         unbilled, billed, paid, due: billed - paid, last_bill: last, last_pay: lastPay };
-    }).filter((c) => c.active || c.due > 0);
+    }).filter((c) => c.active);   // removed cards are gone from the app (their logged spends stay as entries)
   }
-  // Saves one person's list of cards. Cards left out are hidden (their history stays).
+  // Saves one person's list of cards. Cards left out are removed from the app (entries logged on them stay).
   saveCards(owner, list) {
     const keep = [];
     list.forEach((c, i) => {
@@ -262,7 +262,10 @@ export class Store extends DurableObject {
       keep.push(id);
     });
     for (const c of this.sql.exec(`SELECT id FROM cards WHERE owner = ?`, owner).toArray())
-      if (!keep.includes(c.id)) this.sql.exec(`UPDATE cards SET active = 0 WHERE id = ?`, c.id);
+      if (!keep.includes(c.id)) {
+        this.sql.exec(`UPDATE cards SET active = 0 WHERE id = ?`, c.id);
+        this.sql.exec(`DELETE FROM bills WHERE card_id = ? AND start = 1`, c.id);   // its starting point goes too
+      }
     return this.listCards();
   }
   // One-time starting point: what the card owes right now. Spends before now aren't billed again.
