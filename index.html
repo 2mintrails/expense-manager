@@ -136,7 +136,7 @@ let cfg = LS.get("em.cfg", null);           // { api, pin }
 let queue = LS.get("em.queue", []);          // expenses saved while offline
 let cats = LS.get("em.cats", []);            // expense categories [{name, budget}]
 let incCats = LS.get("em.incCats", []);      // income categories [{name}]
-const APP_VERSION = "4.3";
+const APP_VERSION = "4.4";
 // ---- the house: two people, each signed in with their own PIN ----
 const SERVER = "https://expense-manager.twominutetrails.workers.dev";
 let users = LS.get("em.users", [{ id: "shivam", name: "Person 1" }, { id: "wife", name: "Person 2" }]);
@@ -516,7 +516,7 @@ function cardsSection() {
       if (mine) action = smallBtn("cardBill", c.id, "Bill generated", false);
     }
     const links = mine ? [c.due > 0 && lb && !lb.start ? linkBtn("cardUndoBill", c.id, "Undo bill") : "", c.due > 0 ? linkBtn("cardBill", c.id, "Next bill generated") : "",
-      paidBill && c.last_pay ? linkBtn("cardUndoPay", c.id, "Undo last payment") : ""].filter(Boolean).join(" · ") : "";
+      c.last_pay ? linkBtn("cardUndoPay", c.id, "Undo last payment") : ""].filter(Boolean).join(" · ") : "";
     return `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line)">
       <div style="display:flex;flex-direction:column;gap:3px;min-width:0">
         <span style="display:flex;align-items:center;gap:8px;font-size:15px;font-weight:600">${home ? badge(c.owner) : ""}${esc(c.name)}${paidBill ? `<span style="font-size:12px;font-weight:600;color:var(--ok)">✓ ${inr(lb.amount)} bill paid</span>` : ""}</span>
